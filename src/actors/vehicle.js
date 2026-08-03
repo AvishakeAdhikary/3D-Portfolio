@@ -233,7 +233,8 @@ export function createVehicle(engine, physics, audio, textures, spawn) {
     auto: {
       active: false, waypoints: [], index: 0, arriveDist: 5.6,
       elapsed: 0, stuck: 0, reroutes: 0, reverseFor: 0,
-      target: new THREE.Vector3(), onArrive: null, getTarget: null,
+      target: new THREE.Vector3(), goal: { x: 0, z: 0 },
+      onArrive: null, getTarget: null,
     },
   };
 
@@ -244,6 +245,22 @@ export function createVehicle(engine, physics, audio, textures, spawn) {
   const _vel = new THREE.Vector3();
 
   /* ── summon: route along the road grid, then drive it ──────────────────── */
+
+  /**
+   * Where to actually stop. Driving at the player's own feet does not work —
+   * they are usually standing on a pavement behind a kerb the car cannot climb,
+   * so it noses into the curb a few metres short and never "arrives". Pull the
+   * destination onto the carriageway of whichever road runs closest to them.
+   */
+  function dropOffFor(to) {
+    const lx = nearestLine(to.x), lz = nearestLine(to.z);
+    const dx = Math.abs(to.x - lx), dz = Math.abs(to.z - lz);
+    const along = (v) => clamp(v, -WORLD_EDGE + 12, WORLD_EDGE - 12);
+    // ±5 m keeps us inside the 16 m carriageway with room to spare.
+    return dz <= dx
+      ? { x: along(to.x), z: lz + clamp(to.z - lz, -5, 5) }
+      : { x: lx + clamp(to.x - lx, -5, 5), z: along(to.z) };
+  }
 
   /**
    * L-shaped route that hugs road centre-lines: hop onto the nearer axis,
@@ -281,7 +298,8 @@ export function createVehicle(engine, physics, audio, textures, spawn) {
     a.getTarget = getTarget;
     a.onArrive = onArrive || null;
     a.target.copy(getTarget());
-    a.waypoints = buildRoute({ x: t.x, z: t.z }, a.target);
+    a.goal = dropOffFor(a.target);
+    a.waypoints = buildRoute({ x: t.x, z: t.z }, a.goal);
     a.index = 0;
     a.elapsed = 0;
     a.stuck = 0;
@@ -322,7 +340,8 @@ export function createVehicle(engine, physics, audio, textures, spawn) {
       const g = a.getTarget();
       if (g.distanceToSquared(a.target) > 64) {
         a.target.copy(g);
-        a.waypoints[a.waypoints.length - 1] = { x: g.x, z: g.z };
+        a.goal = dropOffFor(a.target);
+        a.waypoints[a.waypoints.length - 1] = { x: a.goal.x, z: a.goal.z };
       }
     }
 
@@ -370,6 +389,17 @@ export function createVehicle(engine, physics, audio, textures, spawn) {
     // Wedged against something — reverse, re-route, and finally give up.
     if (Math.abs(speed) < 0.6) {
       a.stuck += dt;
+
+      // Blocked but already within walking distance? That is an arrival, not a
+      // failure. Anything else and the car re-routes around its own bumper
+      // forever a few metres from the kerb.
+      const toPlayer = Math.hypot(a.target.x - t.x, a.target.z - t.z);
+      if (a.stuck > 1.0 && toPlayer < 15) {
+        a.active = false;
+        a.onArrive?.();
+        return { moveX: 0, moveY: 0, handbrake: true };
+      }
+
       if (a.stuck > 1.8) {
         a.stuck = 0;
         if (a.reroutes < 4) {
