@@ -40,6 +40,25 @@ export function createPhysics(RAPIER) {
     return body;
   }
 
+  /**
+   * A real static cylinder. Columns, drums and domes used to be approximated as
+   * boxes at radius × 0.85, which under-covers a wide drum (you could walk into
+   * the corner of a dome) and over-covers a slim column (you bumped into air
+   * beside it).
+   */
+  function staticCylinder(x, y, z, halfHeight, radius, data = { kind: 'world' }, rotZ = 0) {
+    const bd = RAPIER.RigidBodyDesc.fixed().setTranslation(x, y, z);
+    if (rotZ) {
+      _boxE.set(0, 0, rotZ, 'YXZ');
+      _boxQ.setFromEuler(_boxE);
+      bd.setRotation({ x: _boxQ.x, y: _boxQ.y, z: _boxQ.z, w: _boxQ.w });
+    }
+    const body = world.createRigidBody(bd);
+    const cd = RAPIER.ColliderDesc.cylinder(halfHeight, radius).setFriction(0.95).setRestitution(0.02);
+    tag(world.createCollider(cd, body), data);
+    return body;
+  }
+
   function dynamicBox(obj, hx, hy, hz, opts = {}) {
     const p = obj.position;
     const bd = RAPIER.RigidBodyDesc.dynamic()
@@ -92,6 +111,23 @@ export function createPhysics(RAPIER) {
     return body;
   }
 
+  /**
+   * Remove a body and everything that referenced it. `world.removeRigidBody`
+   * drops the colliders but leaves their entries in `meta` and in `synced`
+   * behind forever — a slow leak every time a prop or a pedestrian is retired.
+   */
+  function removeBody(body) {
+    if (!body) return;
+    for (let i = body.numColliders() - 1; i >= 0; i--) {
+      const c = body.collider(i);
+      if (c) meta.delete(c.handle);
+    }
+    for (let i = synced.length - 1; i >= 0; i--) {
+      if (synced[i].body === body) synced.splice(i, 1);
+    }
+    world.removeRigidBody(body);
+  }
+
   function quatY(a) {
     const h = a * 0.5;
     return { x: 0, y: Math.sin(h), z: 0, w: Math.cos(h) };
@@ -101,20 +137,35 @@ export function createPhysics(RAPIER) {
 
   const _ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
 
-  /** Returns { distance, point, normal, data } or null. */
-  function raycast(origin, dir, maxDist, exclude) {
+  const _hitPoint = new THREE.Vector3();
+  const _hit = { distance: 0, point: _hitPoint, normal: null, collider: null, data: null };
+
+  /**
+   * Returns a hit record, or null. The record and its `point` are shared
+   * scratch — read them before the next call rather than holding onto them.
+   * That keeps this off the allocation path; the camera rig calls it every
+   * frame and used to mint a fresh Vector3 each time.
+   *
+   * Rapier's world-level signature is
+   * `(ray, maxToi, solid, filterFlags, filterGroups, excludeCollider, excludeRigidBody, predicate)`
+   * — the exclusion used to be handed to the *rigid body* slot while callers
+   * were passing a collider, so it silently excluded nothing. Both slots are
+   * explicit now: pass `excludeBody` when a body owns more than one collider.
+   */
+  function raycast(origin, dir, maxDist, excludeCollider, excludeBody) {
     _ray.origin.x = origin.x; _ray.origin.y = origin.y; _ray.origin.z = origin.z;
     _ray.dir.x = dir.x; _ray.dir.y = dir.y; _ray.dir.z = dir.z;
-    const hit = world.castRayAndGetNormal(_ray, maxDist, true, undefined, undefined, undefined, exclude);
+    const hit = world.castRayAndGetNormal(
+      _ray, maxDist, true, undefined, undefined, excludeCollider, excludeBody,
+    );
     if (!hit) return null;
     const d = hit.timeOfImpact;
-    return {
-      distance: d,
-      point: new THREE.Vector3(origin.x + dir.x * d, origin.y + dir.y * d, origin.z + dir.z * d),
-      normal: hit.normal,
-      collider: hit.collider,
-      data: meta.get(hit.collider.handle) || null,
-    };
+    _hit.distance = d;
+    _hitPoint.set(origin.x + dir.x * d, origin.y + dir.y * d, origin.z + dir.z * d);
+    _hit.normal = hit.normal;
+    _hit.collider = hit.collider;
+    _hit.data = meta.get(hit.collider.handle) || null;
+    return _hit;
   }
 
   /* ── stepping ─────────────────────────────────────────────────────────── */
@@ -147,8 +198,14 @@ export function createPhysics(RAPIER) {
 
   return {
     RAPIER, world, meta, synced,
-    tag, staticBox, dynamicBox, dynamicBall, dynamicCylinder, quatY, raycast, step, syncMeshes,
+    tag, staticBox, staticCylinder, dynamicBox, dynamicBall, dynamicCylinder,
+    removeBody, quatY, raycast, step, syncMeshes,
     get lastSteps() { return steps; },
     get alpha() { return accumulator / FIXED_DT; },
+    dispose() {
+      meta.clear();
+      synced.length = 0;
+      world.free();
+    },
   };
 }

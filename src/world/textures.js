@@ -256,7 +256,7 @@ const DISPLAY = '"Haettenschweiler","Arial Narrow Bold","Franklin Gothic Heavy",
  * A lit sign board: big display word plus a small subtitle. Used for every
  * district landmark and for the plaza hologram.
  */
-export function signTexture(word, sub, color = '#f5c518', opts = {}) {
+export function signTexture(word, sub, color = '#ff4b3e', opts = {}) {
   const W = 1024, H = opts.tall ? 512 : 256;
   const c = cv(W, H), x = c.getContext('2d');
 
@@ -306,7 +306,7 @@ export function signTexture(word, sub, color = '#f5c518', opts = {}) {
  * A round map-blip badge: dark disc, glowing ring, glyph. The canvas stays
  * transparent outside the disc so it floats instead of reading as a sticker.
  */
-export function labelTexture(glyph, color = '#f5c518', bg = 'rgba(10,14,20,.88)') {
+export function labelTexture(glyph, color = '#ff4b3e', bg = 'rgba(8,10,14,.88)') {
   const S = 256, c = cv(S), x = c.getContext('2d');
   const R = S / 2 - 14;
 

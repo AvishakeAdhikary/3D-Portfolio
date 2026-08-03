@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp, dampAngle } from '../core/math.js';
+import { outOfBounds, recoveryPoint } from '../core/bounds.js';
 import { createCharacter } from './character.js';
 
 /**
@@ -63,9 +64,11 @@ export function createPlayer(engine, physics, audio, spawn) {
     seated: false,
     stepCooldown: 0,
     lastLandImpact: 0,
+    recoveries: 0,         // bumped whenever we get pulled back in bounds
   };
 
   let jumpQueued = 0;
+  const _recover = { x: 0, z: 0 };
 
   /* ── fixed-rate physics ───────────────────────────────────────────────── */
 
@@ -134,8 +137,13 @@ export function createPlayer(engine, physics, audio, spawn) {
     if (state.grounded) state.fallStart = pos.y;
     else state.airTime += dt;
 
-    // Fell through the world (shouldn't happen — the sea wall is closed).
-    if (pos.y < -25) respawn(spawn.x, spawn.z);
+    // Out of the world entirely — through the floor, over the wall, or off the
+    // bridge. This used to test only `y < -25`, with no horizontal bound at all.
+    if (outOfBounds(pos.x, pos.y, pos.z)) {
+      recoveryPoint(pos.x, pos.z, _recover);
+      respawn(_recover.x, _recover.z, 1.6);
+      state.recoveries++;
+    }
 
     state.speed = Math.hypot(vel.x, vel.z);
   }
@@ -143,9 +151,13 @@ export function createPlayer(engine, physics, audio, spawn) {
   /* ── per-frame presentation ───────────────────────────────────────────── */
 
   function render(dt, time, cam) {
-    character.root.position.set(pos.x, pos.y, pos.z);
-
+    // While seated the root is parented to the car's seat, so `pos` — which is
+    // frozen at wherever we got in, since fixedUpdate returns early — would be
+    // read as a *local* offset and fling the driver out of the car. The seat
+    // owns the transform for the whole time we are in it.
     if (!state.seated) {
+      character.root.position.set(pos.x, pos.y, pos.z);
+
       if (state.speed > 0.35) {
         const moveYaw = Math.atan2(vel.x, vel.z);
         state.yaw = dampAngle(state.yaw, moveYaw, 13, dt);
@@ -209,7 +221,7 @@ export function createPlayer(engine, physics, audio, spawn) {
     dispose() {
       character.dispose();
       world.removeCharacterController(cc);
-      world.removeRigidBody(body);
+      physics.removeBody(body);
     },
   };
 }

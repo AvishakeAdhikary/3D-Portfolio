@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { rng, range, mergeGeometries, paintGeometry } from '../core/math.js';
+import { rng, range, damp, mergeGeometries, paintGeometry } from '../core/math.js';
 import { WORLD_EDGE } from '../data/districts.js';
 
 /**
@@ -80,6 +80,7 @@ export function createSkyTraffic(engine, quality) {
 
   const r = rng(4242);
   const lightMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const ORIGIN = new THREE.Vector3();
 
   /* ships — patrol a ring just outside the sea wall */
   const SHIP_N = Math.max(3, Math.round(6 * (quality.props ?? 1)));
@@ -126,8 +127,8 @@ export function createSkyTraffic(engine, quality) {
     navR.position.set(built.span / 2, 0, 1);
     const strobe = new THREE.Mesh(new THREE.SphereGeometry(0.26, 6, 5), lightMat.clone());
     mesh.add(navL, navR, strobe);
-    planes.push({ mesh, navL, navR, strobe, strobeT: r() * 2 });
-    resetPlane(planes[i], new THREE.Vector3(), true);
+    planes.push({ mesh, navL, navR, strobe, strobeT: r() * 2, dir: new THREE.Vector3(), bank: 0 });
+    resetPlane(planes[i], ORIGIN, true);
   }
 
   function resetPlane(p, camPos, initial) {
@@ -136,14 +137,21 @@ export function createSkyTraffic(engine, quality) {
     const dist = 340;
     const side = initial ? range(r, -dist, dist) : -dist;
     p.mesh.position.set(
-      camPos.x + Math.cos(perp) * side - Math.sin(perp) * 0,
+      camPos.x + Math.cos(perp) * side,
       range(r, 130, 210),
       camPos.z + Math.sin(perp) * side,
     );
-    p.dir = new THREE.Vector3(Math.cos(bearing), 0, Math.sin(bearing));
-    p.mesh.rotation.y = -bearing;
+    // Reuse the vector — resetPlane runs whenever a plane leaves the area, and
+    // this used to mint a fresh one each time.
+    p.dir.set(Math.cos(bearing), 0, Math.sin(bearing));
+    // The fuselage's long axis is local +Z, so the yaw that points the nose
+    // along `dir` is atan2(dir.x, dir.z) — for dir = (cos b, sin b) that is
+    // π/2 − b, not −b, which is why planes used to fly sideways. Derived from
+    // the direction vector rather than from `bearing` so the two cannot drift.
+    p.mesh.rotation.y = Math.atan2(p.dir.x, p.dir.z);
     p.speed = range(r, 24, 40);
     p.travelled = 0;
+    p.bank = range(r, -0.35, 0.35);
   }
 
   /* helicopter — circles a fixed point over the skyline */
@@ -198,6 +206,10 @@ export function createSkyTraffic(engine, quality) {
       if (p.travelled > 900 || Math.hypot(p.mesh.position.x - camPos.x, p.mesh.position.z - camPos.z) > 420) {
         resetPlane(p, camPos, false);
       }
+      // A touch of bank while a plane settles onto a fresh heading, so a
+      // crossing does not read as a flat cardboard cut-out sliding across.
+      p.bank = damp(p.bank, 0, 1.4, dt);
+      p.mesh.rotation.z = p.bank;
       p.strobeT += dt;
       const blink = (p.strobeT % 2.2) < 0.12;
       p.strobe.material.color.setScalar(blink ? 3 : 0);

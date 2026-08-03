@@ -23,6 +23,7 @@ const _e = new THREE.Euler();
 
 export function createBuilder(textures, physics) {
   const buckets = new Map();
+  const finalized = [];         // merged meshes, kept so dispose can free them
   const T = textures;
 
   function mat(map, o = {}) {
@@ -120,6 +121,17 @@ export function createBuilder(textures, physics) {
       return g;
     },
 
+    /**
+     * A collider with no geometry, in the local frame. For things whose solid
+     * volume is not one of their visual boxes — a run of fence posts, a gantry
+     * leg pair, a colonnade — where matching a collider to each little box would
+     * leave gaps you can walk straight through.
+     */
+    solid(w, h, d, x, y, z, o = {}) {
+      const wx = fx(x, z), wz = fz(x, z);
+      physics.staticBox(wx, y, wz, w / 2, h / 2, d / 2, o.data ?? { kind: 'building' }, fr(o.rotY ?? 0));
+    },
+
     /** Flat horizontal quad (roads, markings, grass patches, light pools). */
     quad(bucket, w, d, x, y, z, o = {}) {
       const g = new THREE.PlaneGeometry(w, d, o.segs ?? 1, o.segs ?? 1);
@@ -141,8 +153,10 @@ export function createBuilder(textures, physics) {
       place(g, wx, y, wz, fr(o.rotY ?? 0), o.rotX ?? 0, o.rotZ ?? 0);
       push(bucket, g, wx, wz, o.spanAll);
       if (o.collide) {
-        const r = Math.max(rTop, rBot);
-        physics.staticBox(wx, y, wz, r * 0.85, h / 2, r * 0.85, o.data ?? { kind: 'building' });
+        // A real cylinder, not a box at r × 0.85 — that under-covered wide drums
+        // and domes and over-covered slim columns. `rotZ` is the only tilt any
+        // caller uses (barrel roofs), and Rapier's cylinder is Y-up like ours.
+        physics.staticCylinder(wx, y, wz, h / 2, Math.max(rTop, rBot), o.data ?? { kind: 'building' }, o.rotZ ?? 0);
       }
       return g;
     },
@@ -184,6 +198,7 @@ export function createBuilder(textures, physics) {
         const material = materials[entry.material];
         if (!material || !entry.geos.length) continue;
         const mesh = new THREE.Mesh(mergeGeometries(entry.geos), material);
+        finalized.push(mesh);
         mesh.name = `city:${key}`;
         mesh.castShadow = !NO_CAST.has(entry.material);
         mesh.receiveShadow = entry.material !== 'neon';
@@ -206,6 +221,14 @@ export function createBuilder(textures, physics) {
 
     dispose() {
       Object.values(materials).forEach((m) => m.dispose());
+      // The merged geometries are the bulk of the city's VRAM — `finalize`
+      // disposes the *source* geometries it merged from, but the merged results
+      // it hands to the meshes were never freed by anyone.
+      finalized.forEach((m) => {
+        m.geometry.dispose();
+        m.removeFromParent();
+      });
+      finalized.length = 0;
     },
   };
 

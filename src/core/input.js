@@ -60,9 +60,21 @@ export function createInput(canvas, keybinds) {
   }
   function blur() { held.clear(); state.move.x = state.move.y = 0; }
 
-  window.addEventListener('keydown', onKeyDown);
-  window.addEventListener('keyup', onKeyUp);
-  window.addEventListener('blur', blur);
+  /**
+   * Every listener goes through here so `dispose` can actually remove them.
+   * These sit on `window` and `document`, which outlive the game, so an
+   * un-torn-down input layer keeps the whole closure — and the scene graph it
+   * transitively reaches — alive after teardown.
+   */
+  const bound = [];
+  function on(target, type, fn, opts) {
+    target.addEventListener(type, fn, opts);
+    bound.push([target, type, fn, opts]);
+  }
+
+  on(window, 'keydown', onKeyDown);
+  on(window, 'keyup', onKeyUp);
+  on(window, 'blur', blur);
 
   /* ── mouse look ───────────────────────────────────────────────────────── */
 
@@ -78,16 +90,16 @@ export function createInput(canvas, keybinds) {
       state.look.y += e.movementY * 0.0030 * state.sensitivity * (state.invertY ? -1 : 1);
     }
   }
-  canvas.addEventListener('mousemove', onMouseMove);
-  document.addEventListener('mousemove', (e) => { if (state.locked) onMouseMove(e); });
+  on(canvas, 'mousemove', onMouseMove);
+  on(document, 'mousemove', (e) => { if (state.locked) onMouseMove(e); });
 
-  canvas.addEventListener('mousedown', (e) => { if (e.button === 0) dragging = true; });
-  window.addEventListener('mouseup', () => { dragging = false; });
+  on(canvas, 'mousedown', (e) => { if (e.button === 0) dragging = true; });
+  on(window, 'mouseup', () => { dragging = false; });
 
   let onLock = () => {};
   let onUnlock = () => {};
 
-  document.addEventListener('pointerlockchange', () => {
+  on(document, 'pointerlockchange', () => {
     state.locked = document.pointerLockElement === canvas;
     document.body.classList.toggle('cursor-free', !state.locked);
     if (state.locked) onLock();
@@ -187,6 +199,12 @@ export function createInput(canvas, keybinds) {
         window.addEventListener('keydown', handler, true);
         window.addEventListener('mousedown', cancel, true);
       });
+    },
+
+    dispose() {
+      for (const [target, type, fn, opts] of bound) target.removeEventListener(type, fn, opts);
+      bound.length = 0;
+      held.clear();
     },
   };
 }

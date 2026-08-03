@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp, damp, lerp, angleDelta } from '../core/math.js';
+import { outOfBounds, recoveryPoint } from '../core/bounds.js';
 import { CELL, GRID, WORLD_EDGE } from '../data/districts.js';
 
 /** Road centre-lines, used by the summon autopilot to stay on tarmac. */
@@ -40,13 +41,47 @@ const WHEELS = [
 
 /* ── body mesh ───────────────────────────────────────────────────────────── */
 
+/**
+ * Cabin box. The greenhouse used to be a *solid* paint box with glass panes
+ * glued onto its outside faces, so there was never an interior to look at from
+ * any angle. It is an open cage now — pillars, roof panel, separate panes, and a
+ * real interior behind them — which means the cabin has to be a space the
+ * driver actually occupies rather than a decal on a slab.
+ *
+ * SILL_Y does double duty as the top of the body and the base of the glass, so
+ * the two can never drift apart; the bonnet used to be a separate slab standing
+ * proud of the windscreen because they were independent numbers.
+ */
+const FLOOR_Y = -0.05;        // cabin floor pan — inside the body, not on top of it
+const SILL_Y = 0.36;          // shoulder line: body top and window base, exactly
+const HEADLINER_Y = 0.94;     // underside of the roof panel
+const CABIN_Z0 = -1.20;       // rear bulkhead
+const CABIN_Z1 = 0.84;        // base of the windscreen
+const CABIN_HW = 0.80;        // cabin half-width
+const DRIVER_X = 0.36;        // right-hand drive, matching the steering wheel
+
+/**
+ * Seated, the character rig spans a fixed 0.66 m feet-to-hips plus
+ * 0.935·cos(recline) hips-to-crown — 1.53 m unscaled, which is simply taller
+ * than any car-shaped cabin. Rather than inflate the car into a van to fit a
+ * full-size driver, the driver is scaled to the cabin: 0.62 × 1.53 = 0.95
+ * against the 0.99 m between FLOOR_Y and HEADLINER_Y. Through tinted glass only
+ * the head and shoulders read anyway, and the scale lives on the seat group so
+ * stepping out restores full size. Change FLOOR_Y, HEADLINER_Y or the seated
+ * recline in character.js and this sum has to be redone.
+ */
+const SEAT_SCALE = 0.62;
+const SEATED_FEET = -0.12;    // rig's foot sole, root-relative, seated (hips 0.54 − 0.66)
+
 function buildBody(textures, paint = 0xb2333a) {
   const g = new THREE.Group();
 
   const paintMat = new THREE.MeshStandardMaterial({ color: paint, roughness: 0.28, metalness: 0.62 });
   const darkMat = new THREE.MeshStandardMaterial({ color: 0x14181d, roughness: 0.55, metalness: 0.35 });
+  // Lighter and thinner than before: with a real interior behind it, the old
+  // near-black 0.62 tint hid everything the open cabin exists to show.
   const glassMat = new THREE.MeshStandardMaterial({
-    color: 0x0e1c26, roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.62,
+    color: 0x2a4a5c, roughness: 0.08, metalness: 0.25, transparent: true, opacity: 0.4,
   });
   const chromeMat = new THREE.MeshStandardMaterial({ color: 0xc3ccd6, roughness: 0.22, metalness: 0.9 });
   const lightMat = new THREE.MeshBasicMaterial({ color: 0xfff0cf });
@@ -62,21 +97,45 @@ function buildBody(textures, paint = 0xb2333a) {
     return m;
   };
 
-  // main volume
-  add(paintMat, 1.88, 0.46, 4.24, 0, 0.06, 0);
-  add(paintMat, 1.78, 0.26, 1.62, 0, 0.34, 1.24, -0.07);      // bonnet
-  add(paintMat, 1.78, 0.24, 1.30, 0, 0.33, -1.42, 0.06);      // boot
+  // Main volume: front and rear masses plus door skins around an *open* cabin,
+  // rather than one solid slab straight through the car. The masses are sized so
+  // their tops land exactly on SILL_Y, which is also the base of the glass — the
+  // bonnet used to be a separate slab standing proud of the windscreen.
+  const BODY_H = SILL_Y + 0.18;                     // −0.18 … SILL_Y
+  const BODY_Y = SILL_Y - BODY_H / 2;
+  const cabinD = CABIN_Z1 - CABIN_Z0, cabinMidZ = (CABIN_Z0 + CABIN_Z1) / 2;
+  add(paintMat, 1.88, BODY_H, 2.12 - CABIN_Z1, 0, BODY_Y, (CABIN_Z1 + 2.12) / 2);
+  add(paintMat, 1.88, BODY_H, 2.12 + CABIN_Z0, 0, BODY_Y, (CABIN_Z0 - 2.12) / 2);
+  for (const s of [1, -1]) add(paintMat, 0.14, BODY_H, cabinD, s * 0.87, BODY_Y, cabinMidZ);
+  // Near-full-width so these read as a crowned bonnet and boot lid rather than
+  // an inset tray sitting on the body.
+  add(paintMat, 1.84, 0.05, 1.20, 0, SILL_Y + 0.02, 1.46);    // bonnet crown
+  add(paintMat, 1.84, 0.05, 0.90, 0, SILL_Y + 0.02, -1.62);   // boot lid
   add(darkMat, 1.92, 0.20, 4.28, 0, -0.16, 0);                // sill / underbody
+  add(darkMat, 1.72, 0.08, cabinD, 0, FLOOR_Y - 0.04, cabinMidZ);   // cabin floor pan
 
-  // greenhouse
-  add(paintMat, 1.62, 0.56, 2.10, 0, 0.66, -0.18);
-  add(paintMat, 1.50, 0.10, 1.94, 0, 0.98, -0.20);            // roof
-  add(glassMat, 1.52, 0.44, 0.10, 0, 0.68, 0.88);             // windscreen
-  add(glassMat, 1.46, 0.40, 0.10, 0, 0.68, -1.24);            // rear glass
-  add(glassMat, 0.08, 0.40, 1.86, 0.79, 0.68, -0.20);
-  add(glassMat, 0.08, 0.40, 1.86, -0.79, 0.68, -0.20);
-  add(darkMat, 0.10, 0.56, 0.12, 0.78, 0.66, 0.80);           // A pillars
-  add(darkMat, 0.10, 0.56, 0.12, -0.78, 0.66, 0.80);
+  // Greenhouse: an open cage. Pillars carry the roof, glass fills the gaps.
+  const winH = HEADLINER_Y - SILL_Y;
+  const winY = (SILL_Y + HEADLINER_Y) / 2;
+  const B_Z = -0.16;                                          // B-pillar / door split
+  for (const s of [1, -1]) {
+    for (const pz of [CABIN_Z1 - 0.08, B_Z, CABIN_Z0 + 0.08]) {
+      add(darkMat, 0.13, winH, 0.15, s * (CABIN_HW - 0.055), winY, pz);
+    }
+    // side glass, one pane per door
+    add(glassMat, 0.07, winH - 0.08, (CABIN_Z1 - 0.11) - (B_Z + 0.05),
+      s * (CABIN_HW - 0.005), winY, ((CABIN_Z1 - 0.11) + (B_Z + 0.05)) / 2);
+    add(glassMat, 0.07, winH - 0.08, (B_Z - 0.05) - (CABIN_Z0 + 0.11),
+      s * (CABIN_HW - 0.005), winY, ((B_Z - 0.05) + (CABIN_Z0 + 0.11)) / 2);
+    add(darkMat, 0.10, 0.07, cabinD, s * (CABIN_HW - 0.02), HEADLINER_Y - 0.04, cabinMidZ);  // drip rail
+  }
+  add(glassMat, 1.50, winH, 0.07, 0, winY, CABIN_Z1 - 0.015);       // windscreen
+  add(glassMat, 1.46, winH - 0.04, 0.07, 0, winY, CABIN_Z0 + 0.015); // rear glass
+  // Header rails tie the roof into the pillars — without them the thin panel on
+  // thin posts reads as a golf-cart canopy rather than a roof.
+  add(darkMat, 1.62, 0.10, 0.16, 0, HEADLINER_Y - 0.05, CABIN_Z1 - 0.08);
+  add(darkMat, 1.62, 0.10, 0.16, 0, HEADLINER_Y - 0.05, CABIN_Z0 + 0.08);
+  add(paintMat, 1.66, 0.09, cabinD + 0.14, 0, HEADLINER_Y + 0.045, cabinMidZ);  // roof panel
 
   // bumpers, arches, details
   add(darkMat, 1.94, 0.30, 0.26, 0, -0.02, 2.14);
@@ -86,11 +145,12 @@ function buildBody(textures, paint = 0xb2333a) {
   for (const s of [1, -1]) {
     add(darkMat, 0.18, 0.42, 1.12, s * 0.96, -0.02, 1.45);    // arches
     add(darkMat, 0.18, 0.42, 1.12, s * 0.96, -0.02, -1.42);
-    add(darkMat, 0.16, 0.14, 0.30, s * 0.92, 0.60, 0.72);     // mirrors
+    add(darkMat, 0.07, 0.05, 0.10, s * 0.93, SILL_Y + 0.09, 0.66);   // mirror stalk
+    add(darkMat, 0.15, 0.11, 0.06, s * 1.03, SILL_Y + 0.12, 0.66);   // mirror head
   }
-  add(paintMat, 1.16, 0.07, 0.34, 0, 0.62, -2.02);            // ducktail spoiler
-  add(darkMat, 0.10, 0.20, 0.10, 0.50, 0.55, -2.02);
-  add(darkMat, 0.10, 0.20, 0.10, -0.50, 0.55, -2.02);
+  add(paintMat, 1.16, 0.06, 0.34, 0, SILL_Y + 0.10, -2.02);   // ducktail spoiler
+  add(darkMat, 0.10, 0.10, 0.10, 0.50, SILL_Y + 0.03, -2.02);
+  add(darkMat, 0.10, 0.10, 0.10, -0.50, SILL_Y + 0.03, -2.02);
 
   const headlights = [
     add(lightMat, 0.46, 0.15, 0.10, 0.60, 0.20, 2.19),
@@ -101,13 +161,28 @@ function buildBody(textures, paint = 0xb2333a) {
     add(tailMat, 0.50, 0.15, 0.10, -0.62, 0.26, -2.19),
   ];
 
-  // interior hints so the cabin isn't hollow
-  add(darkMat, 1.5, 0.08, 1.7, 0, 0.30, -0.30);
-  add(darkMat, 1.5, 0.30, 0.14, 0, 0.48, 0.62);
-  const wheelRim = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.03, 6, 14), chromeMat);
-  wheelRim.position.set(0.36, 0.56, 0.42);
-  wheelRim.rotation.x = -1.1;
+  // Interior — now genuinely visible through the glass, so it is a real cabin
+  // rather than the two flat panels that used to be sealed inside a solid box.
+  // Mid-greys, not near-blacks: these are read through tinted glass in a
+  // shadowed cabin, so anything darker just looks like the old sealed box.
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x555e69, roughness: 0.72, metalness: 0.08 });
+  const seatMat = new THREE.MeshStandardMaterial({ color: 0x6b5c48, roughness: 0.84, metalness: 0.02 });
+  const CUSHION_Y = FLOOR_Y + 0.36;                                  // top lands on SILL_Y
+  for (const sx of [DRIVER_X, -DRIVER_X]) {
+    add(seatMat, 0.44, 0.10, 0.46, sx, CUSHION_Y, -0.26);            // cushion
+    add(seatMat, 0.44, 0.42, 0.10, sx, CUSHION_Y + 0.26, -0.50);     // backrest
+    add(seatMat, 0.26, 0.13, 0.10, sx, CUSHION_Y + 0.50, -0.49);     // headrest
+  }
+  add(seatMat, 1.42, 0.10, 0.42, 0, CUSHION_Y, -0.90);               // rear bench
+  add(seatMat, 1.42, 0.36, 0.10, 0, CUSHION_Y + 0.22, -1.12);
+  add(trimMat, 1.54, 0.24, 0.22, 0, FLOOR_Y + 0.32, 0.62);           // dash
+  add(trimMat, 1.48, 0.05, 0.32, 0, FLOOR_Y + 0.44, 0.52);           // dash top
+  add(trimMat, 0.24, 0.20, 0.80, 0, FLOOR_Y + 0.28, 0.08);           // centre console
+  const wheelRim = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.026, 6, 16), chromeMat);
+  wheelRim.position.set(DRIVER_X, FLOOR_Y + 0.50, 0.48);
+  wheelRim.rotation.x = -1.05;
   g.add(wheelRim);
+  add(trimMat, 0.06, 0.06, 0.18, DRIVER_X, FLOOR_Y + 0.45, 0.56);    // steering column
 
   // headlight cones for night driving
   const beamMat = new THREE.MeshBasicMaterial({
@@ -135,7 +210,10 @@ function buildBody(textures, paint = 0xb2333a) {
   pool.renderOrder = 3;
   g.add(pool);
 
-  return { group: g, headlights, taillights, beamMat, tailMat, pool, paintMat, materials: [paintMat, darkMat, glassMat, chromeMat, lightMat, tailMat, beamMat] };
+  return {
+    group: g, headlights, taillights, beamMat, tailMat, pool, paintMat,
+    materials: [paintMat, darkMat, glassMat, chromeMat, lightMat, tailMat, beamMat, trimMat, seatMat],
+  };
 }
 
 function buildWheel() {
@@ -178,9 +256,12 @@ export function createVehicle(engine, physics, audio, textures, spawn) {
     return w;
   });
 
+  // Driver anchor. The character's root is at its feet, so this sits on the
+  // cabin floor and the seated rig's own hip height (~0.56 × SEAT_SCALE) lands
+  // it on the cushion, with the head just under HEADLINER_Y.
   const seat = new THREE.Group();
-  seat.position.set(0.36, -0.06, -0.12);
-  seat.scale.setScalar(0.9);
+  seat.position.set(DRIVER_X, FLOOR_Y - SEATED_FEET * SEAT_SCALE, -0.24);
+  seat.scale.setScalar(SEAT_SCALE);
   group.add(seat);
 
   const bodyDesc = RAPIER.RigidBodyDesc.dynamic()
@@ -203,6 +284,20 @@ export function createVehicle(engine, physics, audio, textures, spawn) {
   );
   physics.tag(chassisCollider, { kind: 'vehicle' });
 
+  // The main collider stays exactly as tuned (its density sets the car's mass
+  // and inertia). The raised cabin gets its own *massless* collider on the same
+  // body so the roof can hit an overhang instead of clipping through it —
+  // density 0 keeps the driving feel byte-for-byte identical.
+  physics.tag(world.createCollider(
+    RAPIER.ColliderDesc
+      .cuboid(CABIN_HW + 0.07, (HEADLINER_Y + 0.10 - SILL_Y) / 2, (CABIN_Z1 - CABIN_Z0) / 2 + 0.08)
+      .setTranslation(0, (SILL_Y + HEADLINER_Y + 0.10) / 2, (CABIN_Z0 + CABIN_Z1) / 2)
+      .setDensity(0)
+      .setFriction(0.4)
+      .setRestitution(0.05),
+    chassis,
+  ), { kind: 'vehicle' });
+
   const vc = world.createVehicleController(chassis);
   // Rapier exposes these as accessors, and ships the forward one under a
   // misspelled setter name. Y-up / Z-forward are the defaults anyway; assign
@@ -223,12 +318,12 @@ export function createVehicle(engine, physics, audio, textures, spawn) {
     vc.setWheelSideFrictionStiffness(i, 1.0);
   }
 
-  const notSelf = (c) => c.handle !== chassisCollider.handle;
+  const notSelf = (c) => c.parent()?.handle !== chassis.handle;
 
   const st = {
     speed: 0, kmh: 0, rpm: 0, gear: 1, steer: 0, throttle: 0,
     handbrake: false, occupied: false, airborne: false, lastImpactSpeed: 0,
-    skid: 0,
+    skid: 0, recoveries: 0,
     /** Autopilot (the "call the car" summon). */
     auto: {
       active: false, waypoints: [], index: 0, arriveDist: 5.6,
@@ -241,6 +336,7 @@ export function createVehicle(engine, physics, audio, textures, spawn) {
   const _pos = new THREE.Vector3();
   const _quat = new THREE.Quaternion();
   const _euler = new THREE.Euler();
+  const _recover = { x: 0, z: 0 };
   const _prevVel = new THREE.Vector3();
   const _vel = new THREE.Vector3();
 
@@ -508,6 +604,16 @@ export function createVehicle(engine, physics, audio, textures, spawn) {
 
     const slip = st.handbrake && Math.abs(speed) > 4 ? 1 : 0;
     st.skid = damp(st.skid, slip, 6, dt);
+
+    // Out of the world — over the sea wall, off the bridge, or through the
+    // floor. The car had no bounds check at all before.
+    const t = chassis.translation();
+    if (outOfBounds(t.x, t.y, t.z)) {
+      recoveryPoint(t.x, t.z, _recover);
+      respawn(_recover.x, _recover.z, heading());
+      st.recoveries++;
+      cancelSummon();
+    }
   }
 
   /* ── presentation ─────────────────────────────────────────────────────── */
@@ -564,7 +670,10 @@ export function createVehicle(engine, physics, audio, textures, spawn) {
     for (const side of [1, -1]) {
       _dir.set(side, 0, 0).applyQuaternion(_quat).normalize();
       _from.set(t.x, t.y + 0.35, t.z);
-      const hit = physics.raycast(_from, _dir, 2.4, chassisCollider);
+      // Exclude the whole body, not one collider — the cabin collider sits at
+      // exactly this ray height, so a per-collider filter would report the car
+      // blocking its own door and always dump the player onto the roof.
+      const hit = physics.raycast(_from, _dir, 2.4, undefined, chassis);
       if (!hit || hit.distance > 2.2) {
         out.set(_from.x + _dir.x * 1.9, t.y + 0.2, _from.z + _dir.z * 1.9);
         return out;
@@ -649,7 +758,7 @@ export function createVehicle(engine, physics, audio, textures, spawn) {
       group.traverse((o) => { if (o.isMesh) o.geometry.dispose(); });
       built.materials.forEach((m) => m.dispose());
       world.removeVehicleController?.(vc);
-      world.removeRigidBody(chassis);
+      physics.removeBody(chassis);
     },
   };
 }

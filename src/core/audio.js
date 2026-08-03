@@ -254,6 +254,20 @@ export function createAudio() {
     duck(v) {
       if (ambience && ctx) ambience.g.gain.setTargetAtTime(v ? 0.035 : 0.11, ctx.currentTime, 0.2);
     },
+
+    /**
+     * Tear the graph down. An AudioContext is a real OS-level resource with its
+     * own render thread, and this one holds several always-running oscillators
+     * and noise loops — leaving it alive after teardown keeps them all going.
+     */
+    dispose() {
+      if (!ctx) return;
+      try { ctx.close(); } catch { /* already closed */ }
+      ctx = null;
+      engine = null;
+      ambience = null;
+      rain = null;
+    },
   };
 
   return api;

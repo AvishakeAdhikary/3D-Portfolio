@@ -9,7 +9,7 @@ import { clamp, damp, lerp } from '../core/math.js';
  */
 
 const PALETTES = [
-  { jacket: 0x36485e, shirt: 0xf5c518, legs: 0x44566b, skin: 0xb87c53, hair: 0x1d1712, shoes: 0x20262e, belt: 0x2a1d14, trim: 0x22303f },
+  { jacket: 0x36485e, shirt: 0xff4b3e, legs: 0x44566b, skin: 0xb87c53, hair: 0x1d1712, shoes: 0x20262e, belt: 0x2a1d14, trim: 0x22303f },
   { jacket: 0x4a3636, shirt: 0xd9d3c6, legs: 0x424a56, skin: 0xc08a5e, hair: 0x1c1512, shoes: 0x2a2f36, belt: 0x30231a, trim: 0x33262a },
   { jacket: 0x2d4a42, shirt: 0xe0714f, legs: 0x2e3640, skin: 0x8d5c3a, hair: 0x2a1c14, shoes: 0x22272e, belt: 0x241a12, trim: 0x1f332e },
 ];
@@ -263,7 +263,9 @@ export function createCharacter(paletteIndex = 0, scale = 1) {
     // torso + head
     const targetLean = clamp(st.speed * 0.035, 0, 0.24) + (o.leanTurn ?? 0);
     st.lean = damp(st.lean, targetLean, 8, dt);
-    torso.rotation.x = st.lean - st.seated * 0.22;
+    // Seated recline is load-bearing, not styling: vehicle.js sizes the cabin
+    // off 0.935·cos(recline), so this and SEATED_FEET there move together.
+    torso.rotation.x = st.lean - st.seated * 0.38;
     torso.rotation.y = -s * 0.13 * gait * (1 - drive) + _idle.torsoYaw * ib;
     torso.rotation.z = (o.leanSide ?? 0) * 0.4 + _idle.torsoRoll * ib;
 
@@ -272,7 +274,7 @@ export function createCharacter(paletteIndex = 0, scale = 1) {
 
     // vertical bob + breathing
     st.bob = Math.abs(Math.sin(st.phase)) * lerp(0.012, 0.07, gait);
-    hips.position.y = 0.90 + st.bob - st.seated * 0.30 - st.airborne * 0.04 + _idle.lift * ib;
+    hips.position.y = 0.90 + st.bob - st.seated * 0.36 - st.airborne * 0.04 + _idle.lift * ib;
     hips.rotation.z = c * 0.05 * gait * (1 - drive);
 
     return stepped;

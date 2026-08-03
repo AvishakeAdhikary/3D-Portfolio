@@ -156,7 +156,7 @@ export function createTraffic(engine, physics, quality) {
     },
     dispose() {
       bodyGeo.dispose(); trimGeo.dispose(); bodyMat.dispose(); trimMat.dispose();
-      cars.forEach((c) => world.removeRigidBody(c.body));
+      cars.forEach((c) => physics.removeBody(c.body));
     },
   };
 }

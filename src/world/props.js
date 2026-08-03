@@ -42,7 +42,7 @@ export function createProps(engine, physics, textures, quality) {
   const barrelMat = new THREE.MeshStandardMaterial({ map: textures.metal, color: 0xd4573a, roughness: 0.5, metalness: 0.5 });
   const coneMat = new THREE.MeshStandardMaterial({ color: 0xff6a2a, roughness: 0.7, emissive: 0x2a0c00, emissiveIntensity: 1 });
   const dumpMat = new THREE.MeshStandardMaterial({ map: textures.metal, color: 0x3f7d55, roughness: 0.62, metalness: 0.4 });
-  const ballMat = new THREE.MeshStandardMaterial({ color: 0xf5c518, roughness: 0.42, metalness: 0.05 });
+  const ballMat = new THREE.MeshStandardMaterial({ color: 0xff4b3e, roughness: 0.42, metalness: 0.05 });
 
   const q = quality.props;
   defineKind('crate',  crateGeo,  crateMat,  Math.round(58 * q));

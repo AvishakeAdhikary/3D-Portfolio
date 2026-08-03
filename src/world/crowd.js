@@ -30,7 +30,7 @@ const BAGS = [0xb5352f, 0x2d6ca6, 0x3f8558, 0xd4a12e, 0x6b4b8f];
 const GREETINGS = [
   'Nice ride!', 'Hey, welcome!', 'Good luck out there!', 'Love the jacket!',
   "Beautiful day, isn't it?", 'Off exploring the city?', "You've got this!",
-  'Safe travels!', 'Great to see you!', "Kolkata's proud of you!",
+  'Safe travels!', 'Great to see you!', 'This city suits you!',
 ];
 const GREET_RADIUS = 5.5;
 const GREET_DURATION = 2.6;
@@ -54,7 +54,7 @@ function bubbleTexture(text) {
   x.fillStyle = 'rgba(12,16,22,.92)';
   x.fill();
   x.lineWidth = 3;
-  x.strokeStyle = 'rgba(245,197,24,.85)';
+  x.strokeStyle = 'rgba(255,75,62,.85)';
   x.stroke();
   // tail
   x.beginPath();
@@ -399,7 +399,7 @@ export function createCrowd(engine, physics, quality, seed = 5150) {
         p.torso.geometry.dispose();
         [p.legL, p.legR, p.armL, p.armR].forEach((g) => g.children[0].geometry.dispose());
         p.bubble.material.dispose();
-        world.removeRigidBody(p.body);
+        physics.removeBody(p.body);
       });
       bubbleTextures.forEach((t) => t.dispose());
       legGeo.dispose(); armGeo.dispose(); mat.dispose();

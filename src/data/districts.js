@@ -55,10 +55,17 @@ export const districts = [
     cell: [3, 3],
     name: 'Central Plaza',
     short: 'PLAZA',
-    color: '#f5c518',
+    color: '#ff4b3e',
     icon: '★',
     landmark: 'park',
     height: 0,
+    // Explicit override. facingFor() falls through to [-1, 0] for the centre
+    // cell, which spun the whole plaza a quarter turn: the obelisk and its two
+    // sign boards ended up facing west while SPAWN puts every visitor south of
+    // the plaza looking north, and city.js's hologram rings — positioned in
+    // world space, assuming an identity frame — landed 18 m from the obelisk
+    // they wrap. Facing +Z fixes both at once.
+    facing: [0, 1],
     signage: 'AVISHAKE ADHIKARY',
     subsign: 'MACHINE LEARNING ENGINEER',
     markerOffset: [0, 15],
@@ -153,7 +160,7 @@ export const districts = [
     cell: [1, 3],
     name: 'Travarsa Private Limited',
     short: 'TRAVARSA',
-    color: '#ff4f8b',
+    color: '#ff4fa3',
     icon: '◫',
     landmark: 'studio',
     height: 16,
@@ -262,13 +269,25 @@ export const districts = [
 // Resolve world positions, facing and marker spots once.
 for (const d of districts) {
   const [cx, cz] = cellCenter(d.cell[0], d.cell[1]);
-  const [fx, fz] = facingFor(d.cell[0], d.cell[1]);
+  const [fx, fz] = d.facing ?? facingFor(d.cell[0], d.cell[1]);
   d.center = [cx, cz];
   d.facing = [fx, fz];
   d.rot = Math.atan2(fx, fz);          // local +Z maps onto the facing vector
   d.marker = d.markerOffset
     ? [cx + d.markerOffset[0], cz + d.markerOffset[1]]
     : [cx + fx * 21, cz + fz * 21];
+}
+
+/**
+ * Landmark-local (x, z) → world, matching builder.js's `setFrame` exactly.
+ * Anything positioned in world space that has to line up with frame-authored
+ * landmark geometry must go through here rather than assuming the frame is the
+ * identity — that assumption is what put the plaza's hologram rings in the
+ * wrong quadrant.
+ */
+export function localToWorld(d, x, z) {
+  const c = Math.cos(d.rot), s = Math.sin(d.rot);
+  return [d.center[0] + x * c + z * s, d.center[1] - x * s + z * c];
 }
 
 export const districtById = Object.fromEntries(districts.map((d) => [d.id, d]));

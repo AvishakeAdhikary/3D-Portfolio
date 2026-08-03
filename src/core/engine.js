@@ -70,8 +70,21 @@ export function createEngine() {
     if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
     setShadowSpan(quality.shadowSpan);
     resize();
-    // Shadow type and map size are compiled into the shaders.
-    scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
+    // Shadow type and map size are compiled into the shaders, so changing them
+    // needs a recompile — but only for materials that actually read lights.
+    // Basic, sprite and raw-shader materials have no shadow defines at all, and
+    // flagging them just threw away their cached programs for nothing. Each
+    // quality change was recompiling the entire scene.
+    const seen = new Set();
+    scene.traverse((o) => {
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of mats) {
+        if (!m || seen.has(m)) continue;
+        seen.add(m);
+        if (m.isMeshBasicMaterial || m.isSpriteMaterial || m.isShaderMaterial) continue;
+        m.needsUpdate = true;
+      }
+    });
   }
 
   function setShadowSpan(s) {

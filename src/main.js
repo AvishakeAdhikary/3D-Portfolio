@@ -35,7 +35,10 @@ import { createTouchControls, isTouchDevice } from './ui/touch.js';
 import { isOrientationBlocked, onOrientationChange } from './ui/orientation.js';
 import { createKeybindUI, renderCheatSheet } from './ui/keybind-ui.js';
 
-import { districts, districtById, PICKUP_TOTALS, SPAWN, CAR_SPAWN, WORLD_EDGE } from './data/districts.js';
+import {
+  districts, districtById, PICKUP_TOTALS, SPAWN, CAR_SPAWN,
+  CELL, BLOCK, ROAD, GRID, HALF, WORLD_EDGE,
+} from './data/districts.js';
 import { SCORE, profile } from './data/profile.js';
 
 const SETTINGS_KEY = 'aa3d.settings.v2';
@@ -259,7 +262,7 @@ export async function start({ RAPIER, loader }) {
     audio.discover();
     hud.banner('District discovered', d.name);
     hud.toast({
-      icon: d.icon, title: d.name, tone: 'gold',
+      icon: d.icon, title: d.name, tone: 'accent',
       sub: `+${SCORE.district} XP · press ${keybinds.label('interact')} at the marker to read the file`,
     });
     hud.setCounter('dist', game.visited.size, TOTAL_DISTRICTS);
@@ -440,11 +443,11 @@ export async function start({ RAPIER, loader }) {
         const lz = ROAD_LINES.reduce((a, b) => (Math.abs(b - p.z) < Math.abs(a - p.z) ? b : a));
         const useX = Math.abs(p.x - lx) < Math.abs(p.z - lz);
         vehicle.respawn(useX ? lx : p.x + 6, useX ? p.z + 6 : lz, 0);
-        hud.toast({ icon: '⛭', title: 'The car took a shortcut', sub: 'It got blocked, so it parked nearby instead.', tone: 'gold' });
+        hud.toast({ icon: '⛭', title: 'The car took a shortcut', sub: 'It got blocked, so it parked nearby instead.', tone: 'accent' });
       } else {
         audio.carEnter();
         hud.toast({
-          icon: '⛭', tone: 'gold', title: 'Your ride is here',
+          icon: '⛭', tone: 'accent', title: 'Your ride is here',
           sub: `Press ${keybinds.label('enterCar')} to get in.`,
         });
       }
@@ -477,7 +480,7 @@ export async function start({ RAPIER, loader }) {
     camera.snapBehind(player.yaw);
     if (game.waypoint?.name === district.name) clearWaypoint(true);
     hud.toast({
-      icon: district.icon, title: `Travelled to ${district.name}`, tone: 'gold',
+      icon: district.icon, title: `Travelled to ${district.name}`, tone: 'accent',
       sub: `Press ${keybinds.label('callCar')} to have the car brought over.`,
     });
     audio.ui();
@@ -488,7 +491,7 @@ export async function start({ RAPIER, loader }) {
   function setWaypoint(district) {
     closeOverlay();
     game.waypoint = { x: district.marker[0], z: district.marker[1], name: district.name, color: district.color };
-    hud.toast({ icon: district.icon, title: `Waypoint set — ${district.name}`, tone: 'gold', sub: 'Follow the arrow on the radar and HUD.' });
+    hud.toast({ icon: district.icon, title: `Waypoint set — ${district.name}`, tone: 'accent', sub: 'Follow the arrow on the radar and HUD.' });
     audio.ui();
   }
 
@@ -636,7 +639,9 @@ export async function start({ RAPIER, loader }) {
 
   let last = performance.now();
   let elapsed = 0;
+  let recoveriesSeen = 0;
   let cheatFade = 0;
+  let running = true;
 
   /**
    * One-way adaptive quality. A portfolio has to behave on whatever machine a
@@ -668,13 +673,16 @@ export async function start({ RAPIER, loader }) {
     document.getElementById('set-quality').value = next;
     saveSettings();
     hud.toast({
-      icon: '⚙', tone: 'gold',
+      icon: '⚙', tone: 'accent',
       title: `Graphics lowered to ${next}`,
       sub: `Frames were taking ${Math.round(avgMs)} ms. Override it in the pause menu (${keybinds.label('pause')}).`,
     });
   }
 
   function frame(now) {
+    // `running` goes false in disposeAll — keep rendering a torn-down world and
+    // the next frame reads from a freed Rapier world.
+    if (!running) return;
     requestAnimationFrame(frame);
     if (isOrientationBlocked()) { last = now; return; }
     const dt = Math.min(0.05, (now - last) / 1000) || 0;
@@ -814,6 +822,14 @@ export async function start({ RAPIER, loader }) {
         const facing = driving ? vehicle.heading() : player.yaw;
         hud.setWaypoint(wp.name, dist, angleDelta(facing, Math.atan2(dx, dz)));
       }
+    }
+
+    // Player and vehicle each pull themselves back in bounds on their own, so
+    // recovery cannot depend on this loop; all that's left is telling the player
+    // it happened rather than teleporting them silently.
+    if (player.state.recoveries + vehicle.state.recoveries !== recoveriesSeen) {
+      recoveriesSeen = player.state.recoveries + vehicle.state.recoveries;
+      hud.toast({ icon: '⚑', title: 'Pulled you back in bounds', sub: 'You left the city limits.', tone: 'accent' });
     }
 
     radar.update(dt, focus, camera.yaw, {
@@ -979,7 +995,7 @@ export async function start({ RAPIER, loader }) {
   if (!touch) input.requestLock();
 
   hud.toast({
-    icon: '★', tone: 'gold',
+    icon: '★', tone: 'accent',
     title: `Welcome to ${profile.name.split(' ')[0]}'s city`,
     sub: `Nine districts, nine CV entries. Walk into a beam of light and press ${keybinds.label('interact')}.`,
   });
@@ -994,10 +1010,45 @@ export async function start({ RAPIER, loader }) {
   last = performance.now();
   requestAnimationFrame(frame);
 
-  // Handy for tinkering in the console.
+  /**
+   * Teardown. Every subsystem has always exposed `dispose()`; nothing ever
+   * called any of them, so a soft navigation left the whole world — GPU
+   * buffers, canvas textures, the Rapier world, the audio graph — alive behind
+   * the new page. `pagehide` rather than `unload` so it also fires when the
+   * browser puts the page into its back/forward cache.
+   */
+  let disposed = false;
+  function disposeAll() {
+    if (disposed) return;
+    disposed = true;
+    running = false;
+    for (const sys of [
+      city, props, markers, traffic, crowd, shards, sky, weather, skyTraffic, islands, train,
+      player, vehicle, textures, audio, input, physics,
+    ]) {
+      try { sys?.dispose?.(); } catch (e) { console.warn('dispose failed', e); }
+    }
+    engine.renderer.dispose();
+  }
+  window.addEventListener('pagehide', disposeAll);
+
+  // Handy for tinkering in the console, and the surface the audit scripts read.
   window.__city = {
-    engine, physics, player, vehicle, camera, city, markers, props, traffic, crowd,
-    shards, sky, weather, skyTraffic, islands, train, game, districtById, keybinds, phone, steerCal, repoResult,
-    callCar, hiddenRoadSpot,
+    disposeAll,
+    THREE, engine, physics, audio, input, player, vehicle, camera, city, markers, props, traffic, crowd,
+    shards, sky, weather, skyTraffic, islands, train, game, districts, districtById, keybinds, phone,
+    steerCal, repoResult, callCar, hiddenRoadSpot,
+    /** Layout constants, so audits don't have to re-derive the grid. */
+    consts: { CELL, BLOCK, ROAD, GRID, HALF, WORLD_EDGE, ROAD_HALF: ROAD / 2, CORE: BLOCK - 8 },
+    /** Live counters for the leak soak: these must be flat over time. */
+    stats() {
+      const m = engine.renderer.info.memory;
+      return {
+        geometries: m.geometries, textures: m.textures,
+        programs: engine.renderer.info.programs?.length ?? -1,
+        bodies: physics.world.bodies.len(), colliders: physics.world.colliders.len(),
+        meta: physics.meta.size, synced: physics.synced.length,
+      };
+    },
   };
 }

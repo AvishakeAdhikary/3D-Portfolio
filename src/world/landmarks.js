@@ -26,31 +26,46 @@ function signBoard(B, d, out, { w, h, x = 0, y, z, rotY = 0, tall = false, word,
   return mesh;
 }
 
+/**
+ * These three wrap or sit on a *specific* volume, so they take that volume's
+ * centre (`cx`, `cz`) rather than assuming it is the frame origin. They used to
+ * hardcode (0, 0), which silently misplaced every caller whose volume was
+ * offset: the PTS slab is built at x = 3, so its parapet, accent band and roof
+ * clutter all floated 3 m off the building, and the plaza's obelisk stands at
+ * z = -13, so its band hovered over the fountain instead.
+ */
+
 /** Thin glowing band wrapped around a rectangular volume. */
-function band(B, w, d, y, t, color, thickness = 0.34) {
-  B.box('neon', w + 0.3, t, thickness, 0, y, d / 2, { color });
-  B.box('neon', w + 0.3, t, thickness, 0, y, -d / 2, { color });
-  B.box('neon', thickness, t, d + 0.3, w / 2, y, 0, { color });
-  B.box('neon', thickness, t, d + 0.3, -w / 2, y, 0, { color });
+function band(B, w, d, y, t, color, thickness = 0.34, cx = 0, cz = 0) {
+  B.box('neon', w + 0.3, t, thickness, cx, y, cz + d / 2, { color });
+  B.box('neon', w + 0.3, t, thickness, cx, y, cz - d / 2, { color });
+  B.box('neon', thickness, t, d + 0.3, cx + w / 2, y, cz, { color });
+  B.box('neon', thickness, t, d + 0.3, cx - w / 2, y, cz, { color });
 }
 
-/** Flat parapet cap so the façade texture never shows on a roof. */
-function cap(B, w, d, y, color = '#343b44') {
-  B.box('concrete', w + 1.0, 0.8, d + 1.0, 0, y + 0.4, 0, { color, tile: true, uPer: 5, vPer: 5 });
+/**
+ * Flat parapet cap so the façade texture never shows on a roof. It collides:
+ * a cap is what physically sits between two stacked volumes (the Minion tower's
+ * three setbacks, the school's wings), and leaving it hollow put an unreachable
+ * but real 0.8 m hole in each tower's load path.
+ */
+function cap(B, w, d, y, color = '#343b44', cx = 0, cz = 0) {
+  B.box('concrete', w + 1.0, 0.8, d + 1.0, cx, y + 0.4, cz, { collide: true, color, tile: true, uPer: 5, vPer: 5 });
 }
 
 /** Rooftop clutter — AC boxes, a water tank, a vent. */
-function rooftop(B, w, d, y, seed = 1) {
+function rooftop(B, w, d, y, seed = 1, cx = 0, cz = 0) {
   const r = (n) => ((Math.sin(seed * 12.9898 + n * 78.233) * 43758.5453) % 1 + 1) % 1;
   for (let i = 0; i < 3; i++) {
     const bw = 1.6 + r(i) * 2.4, bd = 1.4 + r(i + 9) * 2.0, bh = 0.9 + r(i + 3) * 1.3;
-    B.box('metal', bw, bh, bd, (r(i + 5) - 0.5) * (w - 6), y + bh / 2, (r(i + 7) - 0.5) * (d - 6), { color: '#7b838d' });
+    B.box('metal', bw, bh, bd, cx + (r(i + 5) - 0.5) * (w - 6), y + bh / 2, cz + (r(i + 7) - 0.5) * (d - 6), { color: '#7b838d' });
   }
-  B.cylinder('metal', 1.5, 1.5, 2.6, 10, w * 0.26, y + 1.3 + 1.4, -d * 0.24, { color: '#9aa2ac' });
+  const tankX = cx + w * 0.26, tankZ = cz - d * 0.24;
+  B.cylinder('metal', 1.5, 1.5, 2.6, 10, tankX, y + 1.3 + 1.4, tankZ, { color: '#9aa2ac' });
   for (let l = 0; l < 4; l++) {
-    B.box('metal', 0.22, 1.4, 0.22, w * 0.26 + (l % 2 ? 1 : -1) * 1.1, y + 0.7, -d * 0.24 + (l < 2 ? 1 : -1) * 1.1, { color: '#5c646e' });
+    B.box('metal', 0.22, 1.4, 0.22, tankX + (l % 2 ? 1 : -1) * 1.1, y + 0.7, tankZ + (l < 2 ? 1 : -1) * 1.1, { color: '#5c646e' });
   }
-  B.box('metal', 0.5, 3.4, 0.5, -w * 0.3, y + 1.7, d * 0.28, { color: '#8b939d' });
+  B.box('metal', 0.5, 3.4, 0.5, cx - w * 0.3, y + 1.7, cz + d * 0.28, { color: '#8b939d' });
 }
 
 /* ── Minion Technologies — the tallest tower in the city ─────────────────── */
@@ -83,7 +98,7 @@ function tower(B, d, out) {
 
   // entrance
   B.box('metal', 15, 0.4, 4.4, 0, BASE + 5.4, 12.4, { color: '#5f6873' });
-  for (const sx of [-6.6, 6.6]) B.box('paint', 0.35, 5.2, 0.35, sx, BASE + 2.6, 14.3, { color: '#232a32' });
+  for (const sx of [-6.6, 6.6]) B.box('paint', 0.35, 5.2, 0.35, sx, BASE + 2.6, 14.3, { collide: true, color: '#232a32' });
   B.box('neon', 13, 0.24, 0.24, 0, BASE + 5.2, 14.4, { color: acc });
   B.quad('plaza', 18, 10, 0, BASE + 0.02, 18, { tile: true, color: '#b9bfc7' });
 
@@ -96,19 +111,19 @@ function tower(B, d, out) {
 
 function school(B, d, out) {
   B.box('facadeConcrete', 34, 12, 15, 0, BASE + 6, -5, { tile: true, collide: true, color: '#d9cfbb' });
-  cap(B, 34, 15, BASE + 12, '#7a6f5c');
-  rooftop(B, 34, 15, BASE + 12.8, 11);
+  cap(B, 34, 15, BASE + 12, '#7a6f5c', 0, -5);
+  rooftop(B, 34, 15, BASE + 12.8, 11, 0, -5);
 
   for (const sx of [-14, 14]) {
     B.box('facadeConcrete', 9, 9, 13, sx, BASE + 4.5, 4, { tile: true, collide: true, color: '#cfc4ae' });
-    cap(B, 9, 13, BASE + 9, '#7a6f5c');
+    cap(B, 9, 13, BASE + 9, '#7a6f5c', sx, 4);
   }
 
-  // portico
+  // portico — the columns are solid stone, so they collide
   B.box('concrete', 19, 0.9, 6, 0, BASE + 9.4, 5, { color: '#e4dbc9' });
   B.box('concrete', 15, 1.0, 5, 0, BASE + 10.3, 5, { color: '#efe6d4' });
   for (let i = 0; i < 6; i++) {
-    B.cylinder('concrete', 0.55, 0.62, 9, 12, -7.5 + i * 3, BASE + 4.5, 7.4, { color: '#efe6d4' });
+    B.cylinder('concrete', 0.55, 0.62, 9, 12, -7.5 + i * 3, BASE + 4.5, 7.4, { collide: true, color: '#efe6d4' });
     B.box('concrete', 1.6, 0.4, 1.6, -7.5 + i * 3, BASE + 9.1, 7.4, { color: '#e4dbc9' });
   }
   B.quad('plaza', 20, 8, 0, BASE + 0.02, 12, { tile: true, color: '#c2b9a6' });
@@ -132,15 +147,15 @@ function school(B, d, out) {
 
 function campus(B, d, out) {
   B.box('facadeConcrete', 34, 14, 11, 0, BASE + 7, -13, { tile: true, collide: true, color: '#e6ddcb' });
-  cap(B, 34, 11, BASE + 14, '#6f6552');
+  cap(B, 34, 11, BASE + 14, '#6f6552', 0, -13);
   for (const sx of [-12.5, 12.5]) {
     B.box('facadeConcrete', 9, 12, 22, sx, BASE + 6, 0, { tile: true, collide: true, color: '#ddd3c0' });
-    cap(B, 9, 22, BASE + 12, '#6f6552');
-    rooftop(B, 9, 22, BASE + 12.8, sx);
+    cap(B, 9, 22, BASE + 12, '#6f6552', sx, 0);
+    rooftop(B, 9, 22, BASE + 12.8, sx, sx, 0);
   }
 
   // drum + dome over the central hall
-  B.cylinder('concrete', 6.2, 6.6, 8, 20, 0, BASE + 14 + 4, -13, { color: '#efe7d6' });
+  B.cylinder('concrete', 6.2, 6.6, 8, 20, 0, BASE + 14 + 4, -13, { collide: true, color: '#efe7d6' });
   for (let i = 0; i < 10; i++) {
     const a = (i / 10) * Math.PI * 2;
     B.box('neon', 0.9, 3.2, 0.2, Math.sin(a) * 6.4, BASE + 18.4, -13 + Math.cos(a) * 6.4, { rotY: a, color: '#d8ffe8' });
@@ -153,7 +168,7 @@ function campus(B, d, out) {
   B.quad('grass', 20, 18, 0, BASE + 0.02, 1, { tile: true });
   B.quad('plaza', 5, 18, 0, BASE + 0.03, 1, { tile: true, color: '#c8cdd4' });
   for (const sx of [-7.5, 7.5]) for (const sz of [-5, 3]) {
-    B.cylinder('paint', 0.34, 0.4, 3.6, 8, sx, BASE + 1.8, sz, { color: '#4a3626' });
+    B.cylinder('paint', 0.34, 0.4, 3.6, 8, sx, BASE + 1.8, sz, { collide: true, data: { kind: 'tree' }, color: '#4a3626' });
     B.sphere('paint', 2.3, 8, 6, sx, BASE + 4.4, sz, { color: '#3f7a42' });
   }
 
@@ -176,11 +191,11 @@ function studio(B, d, out) {
   // storefront
   B.box('facadeGlass', 24, 4.4, 0.5, 0, BASE + 3.0, 10.1, { tile: true, uPer: 6, vPer: 5, color: '#9fd2e8' });
   B.box('metal', 26, 0.35, 3.4, 0, BASE + 5.6, 11.6, { color: '#3d4650' });
-  for (const sx of [-11, 11]) B.box('paint', 0.3, 5.4, 0.3, sx, BASE + 2.7, 13.1, { color: '#262d35' });
+  for (const sx of [-11, 11]) B.box('paint', 0.3, 5.4, 0.3, sx, BASE + 2.7, 13.1, { collide: true, color: '#262d35' });
   B.box('neon', 22, 0.2, 0.2, 0, BASE + 5.4, 13.2, { color: d.color });
 
   // rooftop billboard
-  for (const sx of [-9, 9]) B.box('metal', 0.55, 7, 0.55, sx, BASE + 13.5, -1, { color: '#59616b' });
+  for (const sx of [-9, 9]) B.box('metal', 0.55, 7, 0.55, sx, BASE + 13.5, -1, { collide: true, color: '#59616b' });
   B.box('metal', 22.6, 0.5, 0.8, 0, BASE + 13.2, -1, { color: '#59616b' });
   signBoard(B, d, out, { w: 22, h: 5.5, y: BASE + 16.2, z: -0.6 });
   signBoard(B, d, out, { w: 22, h: 5.5, y: BASE + 16.2, z: -1.4, rotY: Math.PI });
@@ -193,13 +208,15 @@ function studio(B, d, out) {
 
 function foundry(B, d, out) {
   B.box('facadeOffice', 32, 13, 24, 0, BASE + 6.5, 0, { tile: true, collide: true, color: '#9aa3ad' });
-  B.cylinder('metal', 12, 12, 32, 24, 0, BASE + 13, 0, { rotZ: Math.PI / 2, color: '#8f98a3', open: false });
+  // Barrel roof: a real tilted cylinder collider now, so the hall reads solid
+  // right up over its curve instead of only where the box below it reached.
+  B.cylinder('metal', 12, 12, 32, 24, 0, BASE + 13, 0, { rotZ: Math.PI / 2, collide: true, color: '#8f98a3', open: false });
   B.box('metal', 32.6, 0.5, 0.6, 0, BASE + 25.2, 0, { color: '#616973' });
 
   // five stacks, one per certificate
   for (let i = 0; i < 5; i++) {
     const x = -12 + i * 6;
-    B.cylinder('concrete', 1.3, 1.6, 13, 12, x, BASE + 19.5, -9, { color: '#b7bcc3' });
+    B.cylinder('concrete', 1.3, 1.6, 13, 12, x, BASE + 19.5, -9, { collide: true, color: '#b7bcc3' });
     B.cylinder('neon', 1.7, 1.7, 0.5, 12, x, BASE + 25.4, -9, { color: d.color });
     B.cylinder('metal', 1.75, 1.75, 0.6, 12, x, BASE + 26.1, -9, { color: '#5c646e' });
   }
@@ -222,18 +239,23 @@ function foundry(B, d, out) {
 /* ── Publication House — a small classical library ───────────────────────── */
 
 function library(B, d, out) {
-  for (let s = 0; s < 4; s++) B.box('concrete', 32 - s * 1.4, 0.4, 24 - s * 1.4, 0, BASE + 0.2 + s * 0.4, 0, { collide: s === 0, color: '#cdd2d8' });
+  // Every step collides. Only the bottom one used to, so at knee height the
+  // whole plot was hollow — you walked through the podium and ended up inside
+  // the building's base, and the colonnade above had nothing under it. An audit
+  // sweep at 0.9 m found this plot just 6% solid against ~100% everywhere else.
+  for (let s = 0; s < 4; s++) B.box('concrete', 32 - s * 1.4, 0.4, 24 - s * 1.4, 0, BASE + 0.2 + s * 0.4, 0, { collide: true, color: '#cdd2d8' });
   const podium = BASE + 1.6;
 
   B.box('facadeConcrete', 26, 14, 16, 0, podium + 7, -3, { tile: true, collide: true, color: '#dfe3e8' });
-  B.box('concrete', 29, 1.8, 19, 0, podium + 14.9, -3, { color: '#eef1f4' });
-  cap(B, 29, 19, podium + 15.8, '#5d646c');
+  // The entablature is what the cap above actually sits on, so it collides too.
+  B.box('concrete', 29, 1.8, 19, 0, podium + 14.9, -3, { collide: true, color: '#eef1f4' });
+  cap(B, 29, 19, podium + 15.8, '#5d646c', 0, -3);
   B.box('concrete', 18, 1.4, 3.4, 0, podium + 16.8, 4.2, { color: '#eef1f4' });
   B.box('concrete', 12, 1.2, 3.0, 0, podium + 18.0, 4.2, { color: '#f6f8fa' });
 
   for (let i = 0; i < 8; i++) {
     const x = -12.25 + i * 3.5;
-    B.cylinder('concrete', 0.75, 0.85, 13.5, 14, x, podium + 6.75, 5.6, { color: '#f2f5f8' });
+    B.cylinder('concrete', 0.75, 0.85, 13.5, 14, x, podium + 6.75, 5.6, { collide: true, color: '#f2f5f8' });
     B.box('concrete', 2.1, 0.5, 2.1, x, podium + 13.75, 5.6, { color: '#e6eaee' });
     B.box('concrete', 2.4, 0.4, 2.4, x, podium + 0.2, 5.6, { color: '#e6eaee' });
   }
@@ -252,21 +274,24 @@ function library(B, d, out) {
 /* ── PTS Consulting — mid-rise office slab ───────────────────────────────── */
 
 function office(B, d, out) {
-  B.box('facadeOffice', 26, 42, 16, 3, BASE + 21, 0, { tile: true, collide: true, color: '#aab4c0' });
-  cap(B, 26, 16, BASE + 42);
-  rooftop(B, 26, 16, BASE + 42.8, 5);
+  // The slab is offset to x = 3 to leave room for the glass wing, so every
+  // feature that belongs to it has to be told so.
+  const SLAB_X = 3;
+  B.box('facadeOffice', 26, 42, 16, SLAB_X, BASE + 21, 0, { tile: true, collide: true, color: '#aab4c0' });
+  cap(B, 26, 16, BASE + 42, '#343b44', SLAB_X, 0);
+  rooftop(B, 26, 16, BASE + 42.8, 5, SLAB_X, 0);
 
   B.box('facadeGlass', 12, 20, 14, -13, BASE + 10, 1, { tile: true, collide: true, color: '#93b6d0' });
-  cap(B, 12, 14, BASE + 20);
+  cap(B, 12, 14, BASE + 20, '#343b44', -13, 1);
 
-  // vertical light fin up the corner
+  // vertical light fin up the slab's front-left corner (x = −10, z = 8)
   B.box('neon', 0.7, 40, 0.7, -9.6, BASE + 21, 8.4, { color: d.color });
-  band(B, 26, 16, BASE + 41.4, 0.5, d.color);
+  band(B, 26, 16, BASE + 41.4, 0.5, d.color, 0.34, SLAB_X, 0);
 
   // lobby
   B.box('facadeGlass', 24, 5.4, 0.5, 3, BASE + 2.7, 8.2, { tile: true, uPer: 6, vPer: 6, color: '#a9cbe2' });
   B.box('metal', 26, 0.4, 4.2, 3, BASE + 5.8, 10, { color: '#454d57' });
-  for (const sx of [-8, 14]) B.box('paint', 0.34, 5.6, 0.34, sx, BASE + 2.8, 11.9, { color: '#242b33' });
+  for (const sx of [-8, 14]) B.box('paint', 0.34, 5.6, 0.34, sx, BASE + 2.8, 11.9, { collide: true, color: '#242b33' });
   B.quad('plaza', 30, 10, 0, BASE + 0.02, 15, { tile: true, color: '#b6bcc4' });
   B.cylinder('metal', 0.2, 0.2, 7, 8, 15, BASE + 3.5, 13, { color: '#c3c9d0' });
 
@@ -284,7 +309,8 @@ function yard(B, d, out) {
   B.box('metal', 10, 6.4, 0.4, -5, BASE + 3.2, -2.4, { color: '#3f464e' });
   for (let r = 0; r < 7; r++) B.box('metal', 9.8, 0.14, 0.5, -5, BASE + 0.6 + r * 0.92, -2.2, { color: '#666e78' });
 
-  // perimeter fence
+  // Perimeter fence. One long collider per run rather than one per post: a
+  // fence you can walk between the posts of is not a fence.
   const F = CORE / 2 - 0.8;
   for (let i = -6; i <= 6; i++) {
     B.box('metal', 0.24, 3.2, 0.24, i * 3, BASE + 1.6, F, { color: '#6d757f' });
@@ -295,6 +321,9 @@ function yard(B, d, out) {
   for (const s of [-1, 1]) {
     B.box('metal', CORE - 1.6, 0.18, 0.14, 0, BASE + 3.1, s * F, { color: '#7d858f' });
     B.box('metal', 0.14, 0.18, CORE - 1.6, s * F, BASE + 3.1, 0, { color: '#7d858f' });
+    // Full-height barriers spanning each run, not one collider per post.
+    B.solid(CORE - 1.6, 3.2, 0.24, 0, BASE + 1.6, s * F, { data: { kind: 'fence' } });
+    B.solid(0.24, 3.2, CORE - 1.6, s * F, BASE + 1.6, 0, { data: { kind: 'fence' } });
   }
 
   // stacked containers
@@ -309,10 +338,10 @@ function yard(B, d, out) {
   put(-14, BASE + 2.6, 6, CC[4], Math.PI / 2);
   put(13, BASE, 8, CC[5], 0.28);
 
-  // gantry crane
+  // gantry crane — the legs are structural steel, so they stop a car
   for (const sx of [-3, 15]) {
-    B.box('metal', 0.8, 12, 0.8, sx, BASE + 6, 14, { color: '#f0a52c' });
-    B.box('metal', 0.8, 12, 0.8, sx, BASE + 6, 4, { color: '#f0a52c' });
+    B.box('metal', 0.8, 12, 0.8, sx, BASE + 6, 14, { collide: true, color: '#f0a52c' });
+    B.box('metal', 0.8, 12, 0.8, sx, BASE + 6, 4, { collide: true, color: '#f0a52c' });
     B.box('metal', 0.7, 0.7, 10.8, sx, BASE + 11.6, 9, { color: '#f0a52c' });
   }
   B.box('metal', 19, 0.9, 0.9, 6, BASE + 12.4, 14, { color: '#f0a52c' });
@@ -345,25 +374,29 @@ function park(B, d, out) {
 
   // obelisk
   B.box('concrete', 5.2, 1.0, 5.2, 0, BASE + 0.5, -13, { collide: true, color: '#d3d9df' });
-  B.box('concrete', 4.0, 0.7, 4.0, 0, BASE + 1.35, -13, { color: '#e2e7ec' });
+  // Second plinth course — the shaft above rests on this, not on the base.
+  B.box('concrete', 4.0, 0.7, 4.0, 0, BASE + 1.35, -13, { collide: true, color: '#e2e7ec' });
   B.box('paint', 2.4, 13, 1.5, 0, BASE + 8.2, -13, { collide: true, color: '#1b222b' });
   B.cone('neon', 1.5, 2.4, 4, 0, BASE + 15.9, -13, { rotY: Math.PI / 4, color: d.color });
-  band(B, 2.5, 1.6, BASE + 3.4, 0.2, d.color, 0.16);
+  // The obelisk stands at z = −13; this band belongs to it, not to the origin,
+  // where it used to hover over the fountain.
+  band(B, 2.5, 1.6, BASE + 3.4, 0.2, d.color, 0.16, 0, -13);
 
-  // benches, bins, trees
+  // benches, bins, trees — all solid; you used to walk through every one
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2 + 0.39;
     const x = Math.cos(a) * 14.5, z = Math.sin(a) * 14.5;
     B.box('paint', 2.6, 0.2, 1.0, x, BASE + 0.62, z, { rotY: -a, color: '#6b4a2f' });
     B.box('paint', 2.6, 0.9, 0.16, x, BASE + 1.05, z, { rotY: -a, color: '#6b4a2f' });
     for (const s of [-1, 1]) B.box('metal', 0.14, 0.62, 0.9, x + Math.cos(-a) * 1.1 * s, BASE + 0.31, z - Math.sin(-a) * 1.1 * s, { rotY: -a, color: '#3a424b' });
+    B.solid(2.6, 1.2, 1.0, x, BASE + 0.6, z, { rotY: -a, data: { kind: 'bench' } });
   }
   for (let i = 0; i < 10; i++) {
     const a = (i / 10) * Math.PI * 2 + 0.2;
     const r = 15.5 + (i % 2) * 2.4;
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
     if (Math.abs(x) < 5.2 && Math.abs(z) < 5.2) continue;
-    B.cylinder('paint', 0.36, 0.46, 4.2, 8, x, BASE + 2.1, z, { color: '#45301f' });
+    B.cylinder('paint', 0.36, 0.46, 4.2, 8, x, BASE + 2.1, z, { collide: true, data: { kind: 'tree' }, color: '#45301f' });
     B.sphere('paint', 2.7, 9, 7, x, BASE + 5.2, z, { color: i % 3 ? '#3d7a3f' : '#4d8c46' });
     B.sphere('paint', 1.9, 8, 6, x + 1.1, BASE + 6.6, z - 0.7, { color: '#4a8a4a' });
   }
@@ -374,8 +407,8 @@ function park(B, d, out) {
     B.box('paint', 1.7, 1.0, 0.14, sx, BASE + 1.1, sz + 0.2, { rotX: -0.5, color: '#161c24' });
   }
 
-  signBoard(B, d, out, { w: 8.4, h: 4.2, y: BASE + 10.5, z: -12.1, tall: true, word: 'AA', sub: 'KOLKATA' });
-  signBoard(B, d, out, { w: 8.4, h: 4.2, y: BASE + 10.5, z: -13.9, rotY: Math.PI, tall: true, word: 'AA', sub: 'KOLKATA' });
+  signBoard(B, d, out, { w: 8.4, h: 4.2, y: BASE + 10.5, z: -12.1, tall: true, word: 'AA', sub: 'PORTFOLIO' });
+  signBoard(B, d, out, { w: 8.4, h: 4.2, y: BASE + 10.5, z: -13.9, rotY: Math.PI, tall: true, word: 'AA', sub: 'PORTFOLIO' });
 }
 
 /* ── dispatch ────────────────────────────────────────────────────────────── */

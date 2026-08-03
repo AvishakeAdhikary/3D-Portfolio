@@ -8,11 +8,11 @@ import { rng, range, clamp, damp, pick } from '../core/math.js';
  * distant-thunder delay. Runs on its own, much slower clock than the day/night
  * cycle — a storm should feel like an event, not a flicker.
  *
- * Two automatic modes: `seasonal` weights the pick toward Kolkata's actual
- * climate for the visitor's current real-world month (dry, hazy winters;
- * pre-monsoon thunderstorms; the June–September monsoon itself); `cycle`
- * ignores the calendar and rotates through everything for a varied demo. A
- * `kind` can also be forced directly for testing or a manual "off" choice.
+ * Two automatic modes: `seasonal` weights the pick toward a monsoon climate
+ * for the visitor's current real-world month (dry, hazy winters; pre-monsoon
+ * thunderstorms; a wet June–September); `cycle` ignores the calendar and
+ * rotates through everything for a varied demo. A `kind` can also be forced
+ * directly for testing or a manual "off" choice.
  */
 
 const KINDS = ['clear', 'cloudy', 'mist', 'rain', 'storm'];
@@ -25,9 +25,9 @@ const PARAMS = {
   storm:  { rain: 1.00, cloud: 0.90, fogMul: 1.85, dark: 0.36, thunder: 0.014 },
 };
 
-/** Kolkata's actual seasons: dry hazy winter, hot pre-monsoon thunderstorms
- *  (the local "Kalbaishakhi" squalls), a wet June–September monsoon, then a
- *  mild, mostly-clear post-monsoon stretch. */
+/** A monsoon calendar: dry hazy winter, hot pre-monsoon thunderstorms, a wet
+ *  June–September monsoon, then a mild, mostly-clear post-monsoon stretch.
+ *  Deliberately unbranded — the city is meant to read as anywhere. */
 const SEASON_WEIGHTS = [
   { clear: 0.55, cloudy: 0.15, mist: 0.30, rain: 0.00, storm: 0.00 }, // Jan
   { clear: 0.55, cloudy: 0.15, mist: 0.30, rain: 0.00, storm: 0.00 }, // Feb
@@ -94,21 +94,33 @@ export function createWeather(engine, sky, textures, audio, quality) {
   const _m = new THREE.Matrix4();
   const _q = new THREE.Quaternion();
   const _sc = new THREE.Vector3(1, 1, 1);
+  const _dropPos = new THREE.Vector3();
   const WIND_TILT = 0.12;
   _q.setFromEuler(new THREE.Euler(WIND_TILT, 0, 0));
 
   /* ── clouds: soft billboards drifting at altitude ────────────────────────── */
   const CLOUD_N = 18;
+  /**
+   * `fog: false` is the important part. With fog on, a 100 m-wide sprite two
+   * hundred metres out picks up ~50% of the fog colour, and the fog colour goes
+   * near-black at dusk — so each cloud rendered as a large dark disc hanging in
+   * front of the skyline instead of a cloud. Their tint is driven off the sky's
+   * own day/night factor below, which is what the fog was badly approximating.
+   * Pushed further out and higher up too, so they sit beyond the skyline rather
+   * than among it.
+   */
   const cloudMat = new THREE.SpriteMaterial({
-    map: textures.glow, color: 0xdfe6ee, transparent: true, opacity: 0, depthWrite: false, fog: true,
+    map: textures.glow, color: 0xdfe6ee, transparent: true, opacity: 0, depthWrite: false, fog: false,
   });
+  const CLOUD_DAY = new THREE.Color(0xeef3f9);
+  const CLOUD_NIGHT = new THREE.Color(0x6a7788);
   const clouds = [];
   for (let i = 0; i < CLOUD_N; i++) {
     const s = new THREE.Sprite(cloudMat.clone());
     const a = (i / CLOUD_N) * Math.PI * 2 + r() * 0.4;
-    const rad = range(r, 90, 230);
-    s.position.set(Math.cos(a) * rad, range(r, 120, 190), Math.sin(a) * rad);
-    const sc = range(r, 60, 130);
+    const rad = range(r, 190, 340);
+    s.position.set(Math.cos(a) * rad, range(r, 155, 240), Math.sin(a) * rad);
+    const sc = range(r, 80, 165);
     s.scale.set(sc, sc * 0.55, 1);
     s.userData.drift = range(r, 1.2, 3.4) * (r() > 0.5 ? 1 : -1);
     s.userData.baseY = s.position.y;
@@ -159,6 +171,7 @@ export function createWeather(engine, sky, textures, audio, quality) {
   }
 
   const cFogTint = new THREE.Color(0x9aa6b4);
+  const _cloudTint = new THREE.Color();
 
   function update(dt, camPos) {
     state.elapsed += dt;
@@ -185,14 +198,13 @@ export function createWeather(engine, sky, textures, audio, quality) {
           d.ox = range(r, -RAIN_RADIUS, RAIN_RADIUS);
           d.oz = range(r, -RAIN_RADIUS, RAIN_RADIUS);
         }
-        _m.compose(
-          new THREE.Vector3(camPos.x + d.ox, d.y, camPos.z + d.oz),
-          _q, _sc,
-        );
+        // Scratch vector, not a fresh one per drop per frame: at 520 drops that
+        // was ~31k Vector3 allocations a second while it rained.
+        _m.compose(_dropPos.set(camPos.x + d.ox, d.y, camPos.z + d.oz), _q, _sc);
         rainMesh.setMatrixAt(i, _m);
       }
       if (activeN < rainMesh.count) {
-        _m.compose(new THREE.Vector3(0, -999, 0), _q, _sc);
+        _m.compose(_dropPos.set(0, -999, 0), _q, _sc);
         for (let i = activeN; i < RAIN_N; i++) rainMesh.setMatrixAt(i, _m);
       }
       rainMesh.instanceMatrix.needsUpdate = true;
@@ -201,22 +213,29 @@ export function createWeather(engine, sky, textures, audio, quality) {
     audio.setRainLevel(state.rain);
 
     // clouds
+    _cloudTint.copy(CLOUD_DAY).lerp(CLOUD_NIGHT, sky.night);
     for (const s of clouds) {
       s.position.x += s.userData.drift * dt;
       s.userData.bob += dt * 0.05;
       s.position.y = s.userData.baseY + Math.sin(s.userData.bob) * 3;
       const dist = Math.hypot(s.position.x - camPos.x, s.position.z - camPos.z);
-      if (dist > 280) {
-        const a = r() * Math.PI * 2, rad = range(r, 90, 150);
+      if (dist > 420) {
+        const a = r() * Math.PI * 2, rad = range(r, 200, 300);
         s.position.x = camPos.x + Math.cos(a) * rad;
         s.position.z = camPos.z + Math.sin(a) * rad;
       }
-      s.material.opacity = damp(s.material.opacity, state.cloud * 0.55, 0.15, dt);
+      s.material.color.copy(_cloudTint);
+      s.material.opacity = damp(s.material.opacity, state.cloud * 0.5, 0.15, dt);
     }
 
-    // fog / exposure composition on top of whatever the sky just set
+    // Fog / exposure composition on top of whatever the sky just set. The haze
+    // tint is a *daylight* overcast grey, so it has to fade out at night —
+    // applied flat it painted a bright band across the horizon that was lighter
+    // than the night sky above it, which read as a rendering fault rather than
+    // as weather.
     engine.scene.fog.density *= state.fogMul;
-    engine.scene.fog.color.lerp(cFogTint, clamp(state.cloud * 0.5 + state.rain * 0.3, 0, 0.7));
+    const haze = clamp(state.cloud * 0.5 + state.rain * 0.3, 0, 0.7) * (1 - sky.night * 0.88);
+    engine.scene.fog.color.lerp(cFogTint, haze);
     engine.renderer.toneMappingExposure *= 1 - state.dark * 0.5;
     engine.sun.intensity *= 1 - state.dark * 0.6;
     engine.hemi.intensity *= 1 - state.dark * 0.25;

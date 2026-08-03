@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { rng, range, mergeGeometries, paintGeometry, clamp, lerp } from '../core/math.js';
 import { createBuilder } from './builder.js';
 import { buildLandmark } from './landmarks.js';
-import { CELL, BLOCK, GRID, HALF, WORLD_EDGE, cellCenter, districts } from '../data/districts.js';
+import { CELL, BLOCK, GRID, HALF, WORLD_EDGE, cellCenter, districts, districtById, localToWorld } from '../data/districts.js';
 
 /**
  * Procedural city. Roads, blocks, ~120 filler buildings, street furniture and
@@ -60,11 +60,16 @@ function fillerBlock(B, r, cx, cz, downtown) {
       }
     }
 
-    // setback penthouse on the taller ones
+    // Setback penthouse on the taller ones. It visually rests on the parapet
+    // lip, which is decorative and has no collider, so its own collider is
+    // extended down to the roof slab that actually carries it — otherwise the
+    // load path has a 1.35 m hole in it.
     if (h > 30 && r() > 0.4) {
       const w2 = w * 0.62, d2 = d * 0.62, h2 = range(r, 4, 11);
       const py = SIDEWALK_H + h + 1.35;
-      B.box(style, w2, h2, d2, bx, py + h2 / 2, bz, { tile: true, collide: true, color: tint });
+      const skirt = py - (SIDEWALK_H + h);
+      B.box(style, w2, h2, d2, bx, py + h2 / 2, bz, { tile: true, color: tint });
+      B.solid(w2, h2 + skirt, d2, bx, py + h2 / 2 - skirt / 2, bz);
       B.box('concrete', w2 + 0.8, 0.6, d2 + 0.8, bx, py + h2 + 0.3, bz, { color: '#3b414a' });
       B.box('metal', 0.3, 5 + r() * 6, 0.3, bx + w2 * 0.3, py + h2 + 3.5, bz, { color: '#8b939d' });
       if (r() > 0.55) B.sphere('neon', 0.34, 7, 5, bx + w2 * 0.3, py + h2 + 7, bz, { color: '#ff4f5e' });
@@ -162,6 +167,11 @@ const BARK = ['#43301f', '#4e3a26', '#3a2b1c', '#584330'];
 /**
  * Three silhouettes so a street of trees does not read as one cloned prop:
  * a broad deciduous canopy, a narrow conifer, and a palm.
+ *
+ * Returns `{ geo, radius }`. `radius` is the real horizontal reach of the
+ * foliage, so placement can keep the canopy clear of buildings and carriageway
+ * instead of assuming a trunk is a point — a broad canopy used to reach 3.8 m
+ * before instance scaling on a sidewalk band only 4 m wide.
  */
 function treeGeometry(seed, kind) {
   const r = rng(seed);
@@ -170,38 +180,61 @@ function treeGeometry(seed, kind) {
   const bark = BARK[(r() * BARK.length) | 0];
 
   if (kind === 'conifer') {
-    const h = range(r, 5.0, 7.0);
-    const trunk = new THREE.CylinderGeometry(0.16, 0.3, h, 6); trunk.translate(0, h / 2, 0);
+    const h = range(r, 5.4, 7.4);
+    const base = h * 0.26;                     // bare trunk below the first branches
+    // The trunk stops inside the canopy. It used to run the full height while
+    // the cone stack bottomed out near the ground and topped out at ~0.7h, so
+    // the widest ring sat below the first branches and bare trunk stuck out of
+    // the top. Tier apexes now march from just above `base` to exactly h.
+    const trunkH = base + 0.7;
+    const trunk = new THREE.CylinderGeometry(0.15, 0.30, trunkH, 6);
+    trunk.translate(0, trunkH / 2, 0);
     add(trunk, bark);
-    for (let i = 0; i < 4; i++) {
-      const f = i / 4;
-      const cone = new THREE.ConeGeometry(2.3 - f * 1.4, 2.6 - f * 0.5, 8);
-      cone.translate(0, h * 0.34 + f * h * 0.2, 0);
+
+    const TIERS = 5;
+    let widest = 0;
+    for (let i = 0; i < TIERS; i++) {
+      const f = i / (TIERS - 1);                // 0 at the lowest skirt, 1 at the apex
+      const rad = lerp(1.85, 0.42, f);
+      const ch = lerp(2.0, 1.1, f);
+      const apexY = lerp(base + 1.9, h, f);
+      const cone = new THREE.ConeGeometry(rad, ch, 8);
+      cone.translate(0, apexY - ch / 2, 0);     // ConeGeometry is centred, so bias by half
       add(cone, LEAF[(r() * LEAF.length) | 0]);
+      widest = Math.max(widest, rad);
     }
-    return mergeGeometries(parts);
+    return { geo: mergeGeometries(parts), radius: widest };
   }
 
   if (kind === 'palm') {
     const h = range(r, 5.5, 7.4);
-    const seg = 5;
+    const seg = 7;
+    // Gentle lean with small per-segment steps. The old curve shifted up to
+    // 0.23 m between neighbouring 0.15 m-radius segments, which left the trunk
+    // as a staircase of visibly disconnected chunks, and planted the crown at a
+    // different offset again from the top segment.
+    const lean = (t) => Math.sin(t * 1.25) * 0.34;
     for (let i = 0; i < seg; i++) {
       const t = i / seg;
-      const c = new THREE.CylinderGeometry(0.15 - t * 0.04, 0.19 - t * 0.04, h / seg + 0.05, 6);
-      c.translate(Math.sin(t * 2.2) * 0.55, (h / seg) * (i + 0.5), 0);
+      const c = new THREE.CylinderGeometry(0.15 - t * 0.04, 0.19 - t * 0.04, h / seg + 0.06, 6);
+      c.translate(lean(t), (h / seg) * (i + 0.5), 0);
       add(c, '#6b5638');
     }
+    const crownX = lean(1);
     for (let i = 0; i < 7; i++) {
       const a = (i / 7) * Math.PI * 2;
-      const frond = new THREE.BoxGeometry(0.16, 0.06, 2.9);
-      frond.translate(0, 0, 1.45);
+      const frond = new THREE.BoxGeometry(0.16, 0.06, 2.6);
+      frond.translate(0, 0, 1.3);
       frond.rotateX(0.42);
       frond.rotateY(a);
-      frond.translate(Math.sin(2.2) * 0.55, h, 0);
+      frond.translate(crownX, h, 0);
       add(frond, LEAF[(r() * LEAF.length) | 0]);
     }
-    add((() => { const g = new THREE.SphereGeometry(0.34, 6, 5); g.translate(Math.sin(2.2) * 0.55, h, 0); return g; })(), '#5b4a2c');
-    return mergeGeometries(parts);
+    const nut = new THREE.SphereGeometry(0.34, 6, 5);
+    nut.translate(crownX, h, 0);
+    add(nut, '#5b4a2c');
+    // Fronds droop, so their horizontal reach is 2.6 · cos(0.42) / 2 plus lean.
+    return { geo: mergeGeometries(parts), radius: crownX + 1.3 * Math.cos(0.42) };
   }
 
   // deciduous: tapered trunk, two forks, layered canopy
@@ -214,14 +247,20 @@ function treeGeometry(seed, kind) {
     fork.translate(s * 0.45, h * 0.86, 0);
     add(fork, bark);
   }
+  // Tighter and higher than before: ±1.3 offsets with 2.5 m blobs reached 3.8 m
+  // sideways and hung down to 1.4 m, which clipped façades, overhung the kerb
+  // and swallowed anyone walking underneath.
   const blobs = 4 + Math.floor(r() * 2);
+  let reach = 0;
   for (let i = 0; i < blobs; i++) {
-    const rad = range(r, 1.3, 2.5);
+    const rad = range(r, 1.1, 1.8);
+    const ox = range(r, -0.9, 0.9), oz = range(r, -0.9, 0.9);
     const s = new THREE.SphereGeometry(rad, 8, 6);
-    s.translate(range(r, -1.3, 1.3), h + range(r, 0.1, 2.0), range(r, -1.3, 1.3));
+    s.translate(ox, h + range(r, 0.3, 1.6), oz);
     add(s, LEAF[(r() * LEAF.length) | 0]);
+    reach = Math.max(reach, Math.hypot(ox, oz) + rad);
   }
-  return mergeGeometries(parts);
+  return { geo: mergeGeometries(parts), radius: reach };
 }
 
 /* ── main entry ──────────────────────────────────────────────────────────── */
@@ -240,6 +279,11 @@ export async function buildCity(engine, physics, textures, report = () => {}, yi
   // would inflate its tile's bounding sphere and defeat frustum culling.
   B.quad('road', WORLD_EDGE * 2, WORLD_EDGE * 2, 0, 0, 0, { tile: true, uPer: 9, vPer: 9, color: '#c9ced4', spanAll: true });
   physics.staticBox(0, -2, 0, WORLD_EDGE, 2, WORLD_EDGE, { kind: 'ground' });
+
+  // Seabed: a wide catch-all well under the ocean so nothing that gets past the
+  // sea wall or the bridge can fall forever. bounds.js recovers anything that
+  // reaches FLOOR_Y anyway; this is the belt to that pair of braces.
+  physics.staticBox(0, -20, 0, WORLD_EDGE * 3, 2, WORLD_EDGE * 3, { kind: 'ground' });
 
   // rock skirt so the map edge isn't a floating slab
   for (const [ax, az, w, d] of [
@@ -433,18 +477,38 @@ export async function buildCity(engine, physics, textures, report = () => {}, yi
 
   /* street trees (three instanced species) ------------------------------- */
   const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
+
+  /**
+   * Trees stand on the 4 m sidewalk band between the kerb and the building
+   * line. Road centre-line L → kerb at L ± ROAD_HALF, façade at L ± (ROAD_HALF
+   * + 4). TREE_INSET puts the trunk 1 m inside the kerb, so a canopy up to
+   * CANOPY_MAX may overhang the carriageway (which is what street trees do, and
+   * it clears the tallest vehicle) while staying clear of the façade.
+   */
+  const TREE_INSET = ROAD_HALF + 1.0;
+  const FACADE_GAP = 4.0;
+  const CANOPY_MAX = TREE_INSET + FACADE_GAP - 0.3;
+
   const treeSpots = [];
   for (const L of ROAD_LINES) {
     for (let t = -HALF + 22; t <= HALF - 22; t += 21) {
       if (!onPavement(t) || Math.abs(t) < 30) continue;
-      treeSpots.push([L - ROAD_HALF - 2.4, t]);
-      treeSpots.push([t, L + ROAD_HALF + 2.4]);
+      treeSpots.push([L - TREE_INSET, t]);
+      treeSpots.push([t, L + TREE_INSET]);
     }
   }
-  for (let k = 0; k < 26; k++) {
-    const a = (k / 26) * Math.PI * 2;
-    treeSpots.push([Math.cos(a) * (HALF + 12), Math.sin(a) * (HALF + 12)]);
+  // Promenade trees. This used to be a *circle* of radius HALF + 12 laid over a
+  // square map, so at 45° it landed at (162, 162) — a road junction deep inside
+  // the grid. Walk the four promenade strips instead, which is what the circle
+  // was approximating, and keep off the bridge mouth at x ≈ 0.
+  const PROM = HALF + 12;
+  for (let t = -HALF + 10; t <= HALF - 10; t += 21) {
+    if (Math.abs(t) > 7) treeSpots.push([t, PROM]);      // north — bridge is at x ≈ 0
+    treeSpots.push([t, -PROM]);
+    treeSpots.push([PROM, t]);
+    treeSpots.push([-PROM, t]);
   }
+
   // Split the spots between species, then one InstancedMesh per species.
   const SPECIES = [
     { kind: 'deciduous', seed: 99, share: 0.6 },
@@ -464,16 +528,23 @@ export async function buildCity(engine, physics, textures, report = () => {}, yi
   for (const spec of SPECIES) {
     const idx = treeSpots.map((_, i) => i).filter((i) => assigned[i] === spec.kind);
     if (!idx.length) continue;
-    const geo = treeGeometry(spec.seed, spec.kind);
+    const { geo, radius } = treeGeometry(spec.seed, spec.kind);
     treeGeos.push(geo);
+    // Cap the scale by the species' own canopy reach rather than using one
+    // magic range for all three: a broad deciduous at 1.32 × overhung both the
+    // façade and the road, while a palm had headroom to spare.
+    const maxS = Math.min(1.25, CANOPY_MAX / Math.max(0.5, radius));
     const mesh = new THREE.InstancedMesh(geo, treeMat, idx.length);
     mesh.castShadow = true;
     idx.forEach((spotIndex, n) => {
       const [x, z] = treeSpots[spotIndex];
-      const s = 0.82 + r() * 0.5;
+      const s = range(r, Math.min(0.85, maxS), maxS);
       qq.setFromAxisAngle(upAxis, r() * Math.PI * 2);
       m4.compose(pv.set(x, SIDEWALK_H, z), qq, sc.set(s, s * (0.9 + r() * 0.3), s));
       mesh.setMatrixAt(n, m4);
+      // Trunk collider. Every street tree used to be scenery you walked and
+      // drove straight through, unlike the lamp posts right beside them.
+      physics.staticBox(x, SIDEWALK_H + 2.0, z, 0.42, 2.0, 0.42, { kind: 'tree' });
     });
     mesh.instanceMatrix.needsUpdate = true;
     root.add(mesh);
@@ -500,7 +571,7 @@ export async function buildCity(engine, physics, textures, report = () => {}, yi
   /* plaza hologram ring --------------------------------------------------- */
   const holo = new THREE.Group();
   const ringMat = new THREE.MeshBasicMaterial({
-    color: 0xf5c518, transparent: true, opacity: 0.5,
+    color: 0xff4b3e, transparent: true, opacity: 0.5,
     blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: true,
   });
   for (let i = 0; i < 3; i++) {
@@ -510,7 +581,11 @@ export async function buildCity(engine, physics, textures, report = () => {}, yi
     t.userData.spin = (i % 2 ? -1 : 1) * (0.32 - i * 0.07);
     holo.add(t);
   }
-  holo.position.set(0, SIDEWALK_H, -13);
+  // The rings wrap the plaza's obelisk, which park() authors at landmark-local
+  // (0, −13). Map through the district's own frame rather than reusing those
+  // numbers as world coordinates.
+  const [holoX, holoZ] = localToWorld(districtById.plaza, 0, -13);
+  holo.position.set(holoX, SIDEWALK_H, holoZ);
   root.add(holo);
 
   report(1);

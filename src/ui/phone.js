@@ -41,7 +41,6 @@ export function createPhone(audio, hooks = {}) {
     entries.push({ ic: '✆', label: 'Phone', href: `tel:${profile.phone}`, copy: profile.phone });
   }
   entries.push({ ic: '⛭', label: 'Call car', action: 'callCar' });
-  entries.push({ ic: '⌖', label: 'Kolkata', href: 'https://maps.google.com/?q=Kolkata,India', copy: profile.location });
   entries.push({ ic: '↧', label: 'Copy all', copy: contactBlock() });
 
   apps.innerHTML = entries.map((e, i) => `

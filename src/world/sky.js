@@ -209,5 +209,11 @@ export function createSky(engine) {
       apply();
       dome.position.copy(cameraPos);
     },
+
+    dispose() {
+      dome.removeFromParent();
+      dome.geometry.dispose();
+      dome.material.dispose();
+    },
   };
 }

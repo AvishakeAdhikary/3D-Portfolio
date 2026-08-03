@@ -175,13 +175,13 @@ export function createRadar() {
       const pulse = 1 + Math.sin(performance.now() * 0.006) * 0.12;
       ctx.beginPath();
       ctx.arc(0, 0, 7 * pulse, 0, Math.PI * 2);
-      ctx.strokeStyle = wp.color || '#f5c518';
+      ctx.strokeStyle = wp.color || '#ff4b3e';
       ctx.lineWidth = 2;
       ctx.stroke();
       ctx.beginPath();
       ctx.moveTo(0, -4); ctx.lineTo(4, 3); ctx.lineTo(-4, 3);
       ctx.closePath();
-      ctx.fillStyle = wp.color || '#f5c518';
+      ctx.fillStyle = wp.color || '#ff4b3e';
       ctx.fill();
       ctx.restore();
     }
@@ -195,7 +195,7 @@ export function createRadar() {
     ctx.lineTo(0, 5.5);
     ctx.lineTo(-9, 10);
     ctx.closePath();
-    ctx.fillStyle = opts.driving ? '#46d4ff' : '#f5c518';
+    ctx.fillStyle = opts.driving ? '#46d4ff' : '#ff4b3e';
     ctx.fill();
     ctx.strokeStyle = 'rgba(0,0,0,.75)';
     ctx.lineWidth = 2.2;

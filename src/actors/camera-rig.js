@@ -31,6 +31,10 @@ export function createCameraRig(engine, physics, excludeCollider) {
   const camPos = new THREE.Vector3();
   const lookAt = new THREE.Vector3();
   const photoVel = new THREE.Vector3();
+  // Scratch. `update` and `updatePhoto` run every frame and used to mint one to
+  // three fresh Vector3s each time between them.
+  const _right = new THREE.Vector3();
+  const _fwd = new THREE.Vector3();
 
   let initialised = false;
 
@@ -86,8 +90,8 @@ export function createCameraRig(engine, physics, excludeCollider) {
     dir.set(Math.sin(st.yaw) * cp, Math.sin(st.pitch), Math.cos(st.yaw) * cp);
 
     // shoulder offset, so the character isn't dead-centre on foot
-    const right = new THREE.Vector3(Math.cos(st.yaw), 0, -Math.sin(st.yaw));
-    const anchor = desired.copy(smoothTarget).addScaledVector(right, profile.sideOffset);
+    _right.set(Math.cos(st.yaw), 0, -Math.sin(st.yaw));
+    const anchor = desired.copy(smoothTarget).addScaledVector(_right, profile.sideOffset);
 
     // pull in on anything between the character and the camera
     let dist = st.dist;
@@ -124,13 +128,13 @@ export function createCameraRig(engine, physics, excludeCollider) {
     applyLook(input.state.look);
     const cp = Math.cos(st.pitch);
     dir.set(Math.sin(st.yaw) * cp, Math.sin(st.pitch), Math.cos(st.yaw) * cp);
-    const fwd = new THREE.Vector3(-dir.x, -dir.y, -dir.z).normalize();
-    const right = new THREE.Vector3(Math.cos(st.yaw), 0, -Math.sin(st.yaw));
+    const fwd = _fwd.set(-dir.x, -dir.y, -dir.z).normalize();
+    _right.set(Math.cos(st.yaw), 0, -Math.sin(st.yaw));
 
     const boost = input.act('sprint') ? 3.2 : 1;
     const accel = 46 * boost;
     photoVel.addScaledVector(fwd, input.state.move.y * accel * dt);
-    photoVel.addScaledVector(right, input.state.move.x * accel * dt);
+    photoVel.addScaledVector(_right, input.state.move.x * accel * dt);
     if (input.act('jump')) photoVel.y += accel * dt;
     // Descend is fixed rather than rebindable — it has no on-foot equivalent.
     if (input.rawDown('ControlLeft') || input.rawDown('KeyQ')) photoVel.y -= accel * dt;

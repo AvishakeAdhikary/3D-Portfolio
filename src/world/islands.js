@@ -9,7 +9,11 @@ import { WORLD_EDGE } from '../data/districts.js';
  * collider, so the player can walk or drive all the way out and back.
  */
 
-const BRIDGE_X = 0;
+/** Bridge corridor, exported so the railway can leave a gap for it. */
+export const BRIDGE_X = 0;
+export const BRIDGE_HALF_W = 4;
+export const BRIDGE_DECK_TOP = 2.6;   // top surface you actually drive on
+
 const PROMENADE_Z = 222;          // safely inside the promenade, short of the wall
 const WALL_Z = WORLD_EDGE - 1;    // matches city.js's sea wall centre-line
 const DECK_Y = 2.4;               // clears the 1.7 m wall with room to spare
@@ -84,6 +88,15 @@ export function createIslands(engine, physics) {
     // Half-height matches the visual box's own half-height (0.2) so the car
     // rests right on the deck surface instead of floating above it.
     physics.staticBox(BRIDGE_X, midY, midZ, width / 2, 0.2, halfLen, { kind: 'bridge' }, 0, -angle);
+    // Guards, with colliders. The ramps had no edge protection at all, so a car
+    // could simply drive off the side into the sea on the way up. The rotation
+    // is about X, so a lateral x-offset is unaffected by it and a constant y
+    // offset rides the slope.
+    for (const s of [-1, 1]) {
+      const rx = BRIDGE_X + s * (width / 2 - 0.1);
+      box(parts, 0.2, 0.9, halfLen * 2, rx, midY + 0.65, midZ, '#5c646e', -angle);
+      physics.staticBox(rx, midY + 0.65, midZ, 0.1, 0.45, halfLen, { kind: 'bridge' }, 0, -angle);
+    }
     return { midZ, midY, angle };
   }
 
@@ -98,9 +111,12 @@ export function createIslands(engine, physics) {
 
   box(parts, 8, 0.4, deckLen, BRIDGE_X, DECK_Y, deckMidZ, '#8a8f96');
   physics.staticBox(BRIDGE_X, DECK_Y, deckMidZ, 4, 0.2, deckLen / 2, { kind: 'bridge' });
-  // railings
+  // Railings. These were visual-only, so you could walk or drive straight
+  // through them off the side of the bridge.
   for (const s of [-1, 1]) {
-    box(parts, 0.2, 0.9, deckLen, BRIDGE_X + s * 3.9, DECK_Y + 0.65, deckMidZ, '#5c646e');
+    const rx = BRIDGE_X + s * 3.9;
+    box(parts, 0.2, 0.9, deckLen, rx, DECK_Y + 0.65, deckMidZ, '#5c646e');
+    physics.staticBox(rx, DECK_Y + 0.65, deckMidZ, 0.1, 0.45, deckLen / 2, { kind: 'bridge' });
   }
   // support pillars down to the waterline
   for (let z = deckStartZ + 6; z < deckEndZ; z += 12) {
@@ -129,14 +145,19 @@ export function createIslands(engine, physics) {
   beacon.position.set(lhX, ISLAND_Y + 13.4, lhZ);
   group.add(beacon);
 
-  // small dock at the bridge landing
-  box(parts, 10, 0.35, 6, 0, ISLAND_Y + 0.02, ISLAND_Z - ISLAND_RADIUS + 6, '#8a6a45');
+  // Small dock at the bridge landing. It stands 0.2 m proud of the island, so it
+  // is a step you can trip over — it needs the collider to match.
+  const dockZ = ISLAND_Z - ISLAND_RADIUS + 6;
+  box(parts, 10, 0.35, 6, 0, ISLAND_Y + 0.02, dockZ, '#8a6a45');
+  physics.staticBox(0, ISLAND_Y + 0.02, dockZ, 5, 0.175, 3, { kind: 'island' });
 
   // palms scattered around
   for (let i = 0; i < 9; i++) {
     const a = (i / 9) * Math.PI * 2 + r() * 0.3;
     const rad = range(r, 14, ISLAND_RADIUS - 8);
-    palmTree(parts, Math.cos(a) * rad, ISLAND_Z + Math.sin(a) * rad, r);
+    const px = Math.cos(a) * rad, pz = ISLAND_Z + Math.sin(a) * rad;
+    physics.staticBox(px, ISLAND_Y + 2.6, pz, 0.28, 2.6, 0.28, { kind: 'tree' });
+    palmTree(parts, px, pz, r);
   }
 
   const geo = mergeGeometries(parts);
