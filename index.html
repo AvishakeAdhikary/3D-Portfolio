@@ -1,51 +1,263 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Avishake Adhikary's 3D Porfolio</title>
-  </head>
-  <body>
-    <div id="app"></div>
-    <div class="page">
-      <div class="section">
-        <p>Hi!</p>
-        <p>I'm Avishake</p>
-      </div>
-      <div class="section">
-        <p>I'm a Full Stack Developer</p>
-        <p>
-          My top domains are Artificial Intelligence, Machine Learning, Deep
-          Learning, Internet-of-Things, Software Development, Image Processing
-          and Computer Vision.
-        </p>
-      </div>
-      <div class="section">
-        <p>I'm from Kolkata</p>
-        <p>West Bengal, India</p>
-      </div>
-      <div class="section">
-        <p>My interests are,</p>
-        <p>Playing Guitar</p>
-        <p>Gaming and Streaming</p>
-        <p>Developing</p>
-      </div>
-      <div class="section">
-        <p>My schoolings are,</p>
-        <p>Kendriya Vidyalaya, High School</p>
-        <p>Amity University, Bachelors</p>
-        <p>Amity University, Masters</p>
-      </div>
-      <div class="section">
-        <p>I have proficiency in 50+ programming languages.</p>
-        <p>Check my github</p>
-      </div>
-      <div class="section">
-        <p>Want to contact me?</p>
-        <p>Mail me:<a href="mailto:avhishe.adhikary11@gmail.com">here</a></p>
-      </div>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+<title>Avishake Adhikary — Machine Learning Engineer</title>
+<meta name="description" content="An interactive 3D city portfolio for Avishake Adhikary, Machine Learning Engineer and Industry Trainer based in Kolkata, India." />
+<meta name="theme-color" content="#0b1016" />
+<meta property="og:title" content="Avishake Adhikary — Machine Learning Engineer" />
+<meta property="og:description" content="Drive, walk and explore a 3D city built out of a real CV. Physics by Rapier, rendering by three.js." />
+<meta property="og:type" content="website" />
+
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%230b1016'/><path d='M7 24 16 7l9 17h-4.6L16 15.4 11.6 24z' fill='%23f5c518'/></svg>" />
+<link rel="stylesheet" href="./styles/game.css" />
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three/three.module.min.js",
+    "rapier": "./vendor/rapier/rapier.es.js"
+  }
+}
+</script>
+</head>
+<body>
+
+<!-- ══════════════════════════════ RENDER TARGET ══════════════════════════════ -->
+<canvas id="viewport"></canvas>
+<div id="vignette" aria-hidden="true"></div>
+
+<!-- ══════════════════════════════ LOADING SCREEN ══════════════════════════════ -->
+<div id="loader" class="screen">
+  <div class="poster">
+    <div class="poster-grid" aria-hidden="true">
+      <div class="tile t1"><span class="tile-tag">01</span></div>
+      <div class="tile t2"><span class="tile-tag">02</span></div>
+      <div class="tile t3"><span class="tile-tag">03</span></div>
+      <div class="tile t4"><span class="tile-tag">04</span></div>
     </div>
-    <script type="module" src="/main.js"></script>
-  </body>
+
+    <div class="poster-copy">
+      <p class="kicker">An interactive career sandbox</p>
+      <h1 class="wordmark"><span>Avishake</span><span>Adhikary</span></h1>
+      <p class="subtitle">Machine&nbsp;Learning&nbsp;Engineer &nbsp;•&nbsp; Industry&nbsp;Trainer &nbsp;•&nbsp; Kolkata,&nbsp;India</p>
+    </div>
+
+    <div class="poster-load">
+      <div class="load-row">
+        <span id="load-stage">Booting engine</span>
+        <span id="load-pct">0%</span>
+      </div>
+      <div class="load-track"><div id="load-fill"></div></div>
+      <p class="tip"><b>DID YOU KNOW</b><span id="load-tip">&nbsp;</span></p>
+    </div>
+
+    <button id="start-btn" class="start-btn" hidden>
+      <span class="start-key">▶</span> Enter the city
+    </button>
+    <p id="start-hint" class="start-hint" hidden>Best with headphones. Click to grab the mouse, <b>Esc</b> to release.</p>
+  </div>
+</div>
+
+<!-- ══════════════════════════════ HUD ══════════════════════════════ -->
+<div id="hud" class="hud" hidden>
+
+  <!-- objective / mission strip -->
+  <div class="hud-tl">
+    <div id="objective" class="objective">
+      <span class="obj-label">Objective</span>
+      <span id="obj-text">Explore the city</span>
+    </div>
+    <div id="obj-progress" class="obj-progress"><i style="width:0%"></i></div>
+  </div>
+
+  <!-- stats -->
+  <div class="hud-tr">
+    <div class="stat stat-xp"><span class="stat-k">XP</span><span id="stat-xp" class="stat-v">0</span></div>
+    <div class="stat-row">
+      <div class="stat sm" title="Districts discovered"><span class="ic">◈</span><span id="stat-dist">0/9</span></div>
+      <div class="stat sm" title="Certificates collected"><span class="ic">★</span><span id="stat-cert">0/5</span></div>
+      <div class="stat sm" title="Publications collected"><span class="ic">▤</span><span id="stat-pub">0/4</span></div>
+      <div class="stat sm" title="Project crates collected"><span class="ic">▣</span><span id="stat-proj">0/7</span></div>
+      <div class="stat sm" id="stat-repo-chip" title="Live GitHub repositories collected" hidden><span class="ic">⑂</span><span id="stat-repo">0/0</span></div>
+    </div>
+    <div id="clock" class="clock">18:20</div>
+  </div>
+
+  <!-- radar -->
+  <div class="hud-bl">
+    <div class="radar-wrap">
+      <canvas id="radar" width="360" height="360"></canvas>
+      <div class="radar-ring" aria-hidden="true"></div>
+      <div class="radar-n" aria-hidden="true">N</div>
+    </div>
+    <div id="speedo" class="speedo" hidden>
+      <span id="speedo-v">0</span><span class="speedo-u">km/h</span>
+      <div class="gear">GEAR <b id="speedo-g">1</b></div>
+    </div>
+  </div>
+
+  <!-- context prompt -->
+  <div class="hud-bc">
+    <div id="prompt" class="prompt" hidden><kbd id="prompt-key">E</kbd><span id="prompt-text"></span></div>
+  </div>
+
+  <!-- controls cheat sheet — rebuilt from the live keybindings -->
+  <div class="hud-br">
+    <div id="cheats" class="cheats"></div>
+  </div>
+
+  <!-- toasts -->
+  <div id="toasts" class="toasts"></div>
+
+  <!-- big mission banner -->
+  <div id="banner" class="banner" hidden><span id="banner-sub">District discovered</span><b id="banner-main">Minion Technologies</b></div>
+</div>
+
+<!-- ══════════════════════════════ DOSSIER (mission briefing) ══════════════════════════════ -->
+<div id="dossier" class="overlay" hidden>
+  <div class="dossier-card">
+    <header>
+      <div class="dossier-eyebrow"><span id="dsr-kind">Employment</span><span id="dsr-date"></span></div>
+      <h2 id="dsr-title"></h2>
+      <p id="dsr-sub"></p>
+    </header>
+    <div class="dossier-body" id="dsr-body"></div>
+    <footer>
+      <div id="dsr-tags" class="dossier-tags"></div>
+      <button class="btn" data-close>Close <kbd>Esc</kbd></button>
+    </footer>
+  </div>
+</div>
+
+<!-- ══════════════════════════════ PHONE ══════════════════════════════ -->
+<div id="phone" class="phone" hidden>
+  <div class="phone-shell">
+    <div class="phone-notch"></div>
+    <div class="phone-screen">
+      <div class="phone-status"><span id="phone-time">18:20</span><span>▮▮▮ ⌁</span></div>
+      <div class="phone-head">
+        <div class="phone-avatar">AA</div>
+        <div>
+          <b>Avishake Adhikary</b>
+          <small>Kolkata, India · Available</small>
+        </div>
+      </div>
+      <div class="phone-apps" id="phone-apps"></div>
+      <p class="phone-foot">
+        <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> select · <kbd>Enter</kbd> use ·
+        <kbd id="phone-close-key">P</kbd> put away
+      </p>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════ SKILL WHEEL ══════════════════════════════ -->
+<div id="wheel" class="wheel" hidden>
+  <svg id="wheel-svg" viewBox="-160 -160 320 320" aria-hidden="true"></svg>
+  <div class="wheel-center"><span id="wheel-cat">Skills</span><small id="wheel-hint">Hold Tab · move mouse</small></div>
+  <div class="wheel-list" id="wheel-list"></div>
+</div>
+
+<!-- ══════════════════════════════ MAP ══════════════════════════════ -->
+<div id="map" class="overlay" hidden>
+  <div class="map-card">
+    <header><h2>City Map</h2><p>Every district is a real entry from the CV. Fast-travel by clicking a marker.</p></header>
+    <div class="map-stage"><canvas id="map-canvas" width="900" height="900"></canvas></div>
+    <footer><div id="map-legend" class="map-legend"></div><button class="btn" data-close>Close <kbd>M</kbd></button></footer>
+  </div>
+</div>
+
+<!-- ══════════════════════════════ PAUSE ══════════════════════════════ -->
+<div id="pause" class="overlay" hidden>
+  <div class="pause-card">
+    <h2 class="pause-title">Paused</h2>
+    <nav class="pause-nav">
+      <button class="btn wide" data-act="resume">Resume</button>
+      <button class="btn wide" data-act="controls">Controls &amp; keybinds</button>
+      <button class="btn wide" data-act="map">City Map</button>
+      <button class="btn wide" data-act="phone">Contact</button>
+      <button class="btn wide" data-act="callcar">Call the car</button>
+      <button class="btn wide" data-act="respawn">Respawn at Plaza</button>
+    </nav>
+    <div class="pause-settings">
+      <label>Graphics
+        <select id="set-quality"><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select>
+      </label>
+      <label>Audio <input id="set-audio" type="checkbox" checked /></label>
+      <label>Invert&nbsp;Y <input id="set-inverty" type="checkbox" /></label>
+      <label>Sensitivity <input id="set-sens" type="range" min="0.3" max="2.5" step="0.1" value="1" /></label>
+      <label>Day / night
+        <select id="set-todmode">
+          <option value="cycle">In-game cycle</option>
+          <option value="local">Match my clock</option>
+          <option value="fixed">Frozen</option>
+        </select>
+      </label>
+      <label data-tod="cycle">Cycle length
+        <select id="set-todspeed">
+          <option value="180">3 min</option>
+          <option value="480">8 min</option>
+          <option value="900">15 min</option>
+          <option value="1800">30 min</option>
+          <option value="3600">1 hour</option>
+        </select>
+      </label>
+      <label data-tod="fixed">Time of day <input id="set-tod" type="range" min="0" max="1" step="0.005" value="0.645" /></label>
+    </div>
+    <p class="pause-credit">three.js renderer · Rapier physics · every mesh, texture and sound generated in-browser.</p>
+  </div>
+</div>
+
+<!-- ══════════════════════════════ KEYBINDS ══════════════════════════════ -->
+<div id="keybinds" class="overlay" hidden>
+  <div class="keys-card">
+    <header>
+      <h2>Controls</h2>
+      <p>Click any key to rebind it. <kbd>Esc</kbd> while listening cancels.</p>
+    </header>
+    <div class="keys-body" id="keys-body"></div>
+    <footer>
+      <span id="keys-status" class="keys-status"></span>
+      <div class="keys-actions">
+        <button class="btn" id="keys-reset">Restore defaults</button>
+        <button class="btn" data-close>Done</button>
+      </div>
+    </footer>
+  </div>
+</div>
+
+<!-- ══════════════════════════════ TOUCH CONTROLS ══════════════════════════════ -->
+<div id="touch" class="touch" hidden>
+  <div id="stick" class="stick"><div id="stick-knob"></div></div>
+  <div class="touch-btns">
+    <button class="tbtn" data-touch="interact" aria-label="Interact">E</button>
+    <button class="tbtn" data-touch="enter" aria-label="Enter or exit car">F</button>
+    <button class="tbtn" data-touch="call" aria-label="Call the car">CAR</button>
+    <button class="tbtn" data-touch="sprint" aria-label="Sprint">RUN</button>
+    <button class="tbtn big" data-touch="jump" aria-label="Jump or handbrake">▲</button>
+  </div>
+</div>
+
+<noscript>
+  <div class="screen noscript">
+    <h1>JavaScript required</h1>
+    <p>This portfolio is a real-time 3D application. A text version of the same CV lives at
+      <a href="https://github.com/AvishakeAdhikary">github.com/AvishakeAdhikary</a>.</p>
+  </div>
+</noscript>
+
+<div id="fatal" class="screen fatal" hidden>
+  <h1>WebGL unavailable</h1>
+  <p id="fatal-msg">This portfolio needs hardware-accelerated WebGL 2.</p>
+  <p class="fatal-alt">Reach Avishake directly:
+    <a href="mailto:avhishe.adhikary11@gmail.com">email</a> ·
+    <a href="https://www.linkedin.com/in/avishakeadhikary" target="_blank" rel="noopener">LinkedIn</a> ·
+    <a href="https://github.com/AvishakeAdhikary" target="_blank" rel="noopener">GitHub</a>
+  </p>
+</div>
+
+<script type="module" src="./src/boot.js"></script>
+</body>
 </html>

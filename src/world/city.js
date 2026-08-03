@@ -1,0 +1,547 @@
+import * as THREE from 'three';
+import { rng, range, mergeGeometries, paintGeometry, clamp, lerp } from '../core/math.js';
+import { createBuilder } from './builder.js';
+import { buildLandmark } from './landmarks.js';
+import { CELL, BLOCK, GRID, HALF, WORLD_EDGE, cellCenter, districts } from '../data/districts.js';
+
+/**
+ * Procedural city. Roads, blocks, ~120 filler buildings, street furniture and
+ * the nine landmarks all get merged down to a handful of draw calls.
+ */
+
+const SIDEWALK_H = 0.16;
+const ROAD_HALF = 8;                     // 16 m carriageway
+const CORE = BLOCK - 8;                  // buildable area inside the sidewalk ring
+const LAMP_SPACING = 31;
+
+/** Centrelines of every road, both axes. */
+const ROAD_LINES = Array.from({ length: GRID + 1 }, (_, k) => (k - GRID / 2) * CELL);
+
+const isDistrictCell = (() => {
+  const set = new Set(districts.map((d) => `${d.cell[0]},${d.cell[1]}`));
+  return (i, j) => set.has(`${i},${j}`);
+})();
+
+/* ── filler building blocks ──────────────────────────────────────────────── */
+
+const STYLE_FOR = (h) => (h > 40 ? 'facadeGlass' : h > 22 ? 'facadeOffice' : h > 12 ? 'facadeConcrete' : 'facadeBrick');
+
+const TINTS = {
+  facadeGlass:    ['#8fb6d4', '#7fa4c4', '#9dc6de', '#75a8cc', '#a3c9dd'],
+  facadeOffice:   ['#b6bcc4', '#a7aeb8', '#c3c8cf', '#9ea6b0', '#cdd2d8'],
+  facadeConcrete: ['#cfc7b6', '#c2bba9', '#d8d1c1', '#b9b2a1', '#e0d9c9'],
+  facadeBrick:    ['#d9a58e', '#c99680', '#e3b49d', '#bd8a75', '#cf9c85'],
+};
+
+function fillerBlock(B, r, cx, cz, downtown) {
+  const layout = r();
+  const hi = lerp(13, 52, downtown) * range(r, 0.62, 1.5);
+
+  const put = (w, d, ox, oz, h) => {
+    const style = STYLE_FOR(h);
+    const tint = TINTS[style][(r() * 5) | 0];
+    const y = SIDEWALK_H + h / 2;
+    const bx = cx + ox, bz = cz + oz;
+    B.box(style, w, h, d, bx, y, bz, { tile: true, collide: true, color: tint });
+
+    // Cornice: a thin overhang plus a parapet lip, so roofs read as edges
+    // rather than as a cut-off texture.
+    B.box('concrete', w + 1.1, 0.5, d + 1.1, bx, SIDEWALK_H + h + 0.25, bz, { color: '#3b414a', tile: true, uPer: 5, vPer: 5 });
+    for (const [sx, sz, pw, pd] of [[0, 1, w + 0.6, 0.3], [0, -1, w + 0.6, 0.3], [1, 0, 0.3, d + 0.6], [-1, 0, 0.3, d + 0.6]]) {
+      B.box('concrete', pw, 0.85, pd, bx + sx * (w / 2 + 0.28), SIDEWALK_H + h + 0.9, bz + sz * (d / 2 + 0.28), { color: '#464d57' });
+    }
+
+    // Mid-height banding breaks up tall flat façades.
+    if (h > 26) {
+      const bands = Math.floor(h / 13);
+      for (let i = 1; i <= bands; i++) {
+        const by = SIDEWALK_H + (h * i) / (bands + 1);
+        B.box('concrete', w + 0.35, 0.4, d + 0.35, bx, by, bz, { color: '#4d545e' });
+      }
+    }
+
+    // setback penthouse on the taller ones
+    if (h > 30 && r() > 0.4) {
+      const w2 = w * 0.62, d2 = d * 0.62, h2 = range(r, 4, 11);
+      const py = SIDEWALK_H + h + 1.35;
+      B.box(style, w2, h2, d2, bx, py + h2 / 2, bz, { tile: true, collide: true, color: tint });
+      B.box('concrete', w2 + 0.8, 0.6, d2 + 0.8, bx, py + h2 + 0.3, bz, { color: '#3b414a' });
+      B.box('metal', 0.3, 5 + r() * 6, 0.3, bx + w2 * 0.3, py + h2 + 3.5, bz, { color: '#8b939d' });
+      if (r() > 0.55) B.sphere('neon', 0.34, 7, 5, bx + w2 * 0.3, py + h2 + 7, bz, { color: '#ff4f5e' });
+    }
+
+    // Ground-floor shopfront: canopy, glow strip and a slab of signage.
+    if (h > 8) {
+      const neon = ['#ff8a5c', '#46d4ff', '#ffd166', '#ff4f8b', '#7ad4b8', '#b18cff'][(r() * 6) | 0];
+      B.box('neon', w * 0.72, 0.26, 0.14, bx, SIDEWALK_H + 4.2, bz + d / 2 + 0.09, { color: neon });
+      B.box('neon', 0.14, 0.26, d * 0.72, bx + w / 2 + 0.09, SIDEWALK_H + 4.2, bz, { color: neon });
+      B.box('metal', w + 0.5, 0.35, 1.6, bx, SIDEWALK_H + 5.0, bz + d / 2 + 0.7, { color: '#3e454e' });
+      B.box('paint', w * 0.34, 1.5, 0.22, bx + w * 0.22, SIDEWALK_H + 6.6, bz + d / 2 + 0.16, { color: '#1c222a' });
+      B.box('neon', w * 0.3, 1.1, 0.1, bx + w * 0.22, SIDEWALK_H + 6.6, bz + d / 2 + 0.28, { color: neon });
+      // doorway recess
+      B.box('paint', 2.2, 3.2, 0.2, bx - w * 0.24, SIDEWALK_H + 1.6, bz + d / 2 + 0.12, { color: '#141a21' });
+      B.box('metal', 2.6, 0.18, 0.9, bx - w * 0.24, SIDEWALK_H + 3.4, bz + d / 2 + 0.42, { color: '#4b525b' });
+    }
+
+    // Rooftop plant, water tank and railings.
+    if (h > 22) {
+      const top = SIDEWALK_H + h + 1.35;
+      for (let i = 0; i < 3; i++) {
+        B.box('metal', 1.4 + r() * 1.8, 0.9 + r() * 1.1, 1.2 + r() * 1.6,
+          bx + (r() - 0.5) * (w - 5), top + 0.6, bz + (r() - 0.5) * (d - 5), { color: '#767e88' });
+      }
+      if (r() > 0.45) {
+        const tx = bx + (r() - 0.5) * (w - 6), tz = bz + (r() - 0.5) * (d - 6);
+        B.cylinder('metal', 1.4, 1.4, 2.2, 10, tx, top + 2.6, tz, { color: '#9aa2ac' });
+        for (let l = 0; l < 4; l++) {
+          B.box('metal', 0.2, 1.5, 0.2, tx + (l % 2 ? 1 : -1) * 1.0, top + 0.75, tz + (l < 2 ? 1 : -1) * 1.0, { color: '#5c646e' });
+        }
+      }
+      // fire escape on the street face of brick and concrete blocks
+      if (style === 'facadeBrick' || style === 'facadeConcrete') {
+        const landings = Math.min(5, Math.floor(h / 6));
+        for (let l = 1; l <= landings; l++) {
+          const ly = SIDEWALK_H + l * 5.6;
+          if (ly > SIDEWALK_H + h - 2) break;
+          B.box('metal', 3.4, 0.14, 1.3, bx + w * 0.3, ly, bz + d / 2 + 0.65, { color: '#4a5158' });
+          B.box('metal', 3.4, 0.12, 0.1, bx + w * 0.3, ly + 0.55, bz + d / 2 + 1.25, { color: '#5b636b' });
+          B.box('metal', 0.1, 1.1, 0.1, bx + w * 0.3 - 1.6, ly + 0.55, bz + d / 2 + 1.25, { color: '#5b636b' });
+          B.box('metal', 0.1, 1.1, 0.1, bx + w * 0.3 + 1.6, ly + 0.55, bz + d / 2 + 1.25, { color: '#5b636b' });
+        }
+      }
+    }
+  };
+
+  if (layout < 0.3) {
+    put(range(r, 24, CORE), range(r, 22, CORE), (r() - 0.5) * 3, (r() - 0.5) * 3, hi);
+  } else if (layout < 0.62) {
+    const along = r() > 0.5;
+    const a = range(r, 14, 19), b = CORE - a - 2;
+    if (along) {
+      put(a, CORE, -(CORE - a) / 2, 0, hi);
+      put(b, CORE, (CORE - b) / 2, 0, hi * range(r, 0.45, 0.9));
+    } else {
+      put(CORE, a, 0, -(CORE - a) / 2, hi);
+      put(CORE, b, 0, (CORE - b) / 2, hi * range(r, 0.45, 0.9));
+    }
+  } else if (layout < 0.86) {
+    const s = CORE / 2 - 1.2;
+    for (const [ox, oz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      put(s - 0.6, s - 0.6, ox * (s / 2 + 0.6), oz * (s / 2 + 0.6), hi * range(r, 0.28, 0.62));
+    }
+  } else {
+    // courtyard block
+    const t = range(r, 9, 12), h = hi * range(r, 0.34, 0.62);
+    put(CORE, t, 0, -(CORE - t) / 2, h);
+    put(CORE, t, 0, (CORE - t) / 2, h * range(r, 0.8, 1.1));
+    put(t, CORE - t * 2 - 1, -(CORE - t) / 2, 0, h * range(r, 0.8, 1.1));
+    put(t, CORE - t * 2 - 1, (CORE - t) / 2, 0, h * range(r, 0.8, 1.1));
+  }
+}
+
+/* ── instanced street furniture ──────────────────────────────────────────── */
+
+function lampGeometry() {
+  const parts = [];
+  const add = (g, c) => { paintGeometry(g, c); parts.push(g); };
+  const base = new THREE.CylinderGeometry(0.42, 0.5, 0.5, 10); base.translate(0, 0.25, 0);
+  add(base, '#2c333b');
+  const pole = new THREE.CylinderGeometry(0.14, 0.2, 8.4, 8); pole.translate(0, 4.4, 0);
+  add(pole, '#48515c');
+  const arm = new THREE.CylinderGeometry(0.11, 0.12, 2.4, 6);
+  arm.rotateZ(Math.PI / 2); arm.translate(1.1, 8.4, 0);
+  add(arm, '#48515c');
+  const head = new THREE.BoxGeometry(1.5, 0.34, 0.7); head.translate(2.1, 8.24, 0);
+  add(head, '#39414a');
+  return mergeGeometries(parts);
+}
+
+const LEAF = ['#2f6e35', '#3b7d3e', '#488a44', '#2a5f30', '#54934a', '#356b3a'];
+const BARK = ['#43301f', '#4e3a26', '#3a2b1c', '#584330'];
+
+/**
+ * Three silhouettes so a street of trees does not read as one cloned prop:
+ * a broad deciduous canopy, a narrow conifer, and a palm.
+ */
+function treeGeometry(seed, kind) {
+  const r = rng(seed);
+  const parts = [];
+  const add = (g, c) => { paintGeometry(g, c); parts.push(g); };
+  const bark = BARK[(r() * BARK.length) | 0];
+
+  if (kind === 'conifer') {
+    const h = range(r, 5.0, 7.0);
+    const trunk = new THREE.CylinderGeometry(0.16, 0.3, h, 6); trunk.translate(0, h / 2, 0);
+    add(trunk, bark);
+    for (let i = 0; i < 4; i++) {
+      const f = i / 4;
+      const cone = new THREE.ConeGeometry(2.3 - f * 1.4, 2.6 - f * 0.5, 8);
+      cone.translate(0, h * 0.34 + f * h * 0.2, 0);
+      add(cone, LEAF[(r() * LEAF.length) | 0]);
+    }
+    return mergeGeometries(parts);
+  }
+
+  if (kind === 'palm') {
+    const h = range(r, 5.5, 7.4);
+    const seg = 5;
+    for (let i = 0; i < seg; i++) {
+      const t = i / seg;
+      const c = new THREE.CylinderGeometry(0.15 - t * 0.04, 0.19 - t * 0.04, h / seg + 0.05, 6);
+      c.translate(Math.sin(t * 2.2) * 0.55, (h / seg) * (i + 0.5), 0);
+      add(c, '#6b5638');
+    }
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2;
+      const frond = new THREE.BoxGeometry(0.16, 0.06, 2.9);
+      frond.translate(0, 0, 1.45);
+      frond.rotateX(0.42);
+      frond.rotateY(a);
+      frond.translate(Math.sin(2.2) * 0.55, h, 0);
+      add(frond, LEAF[(r() * LEAF.length) | 0]);
+    }
+    add((() => { const g = new THREE.SphereGeometry(0.34, 6, 5); g.translate(Math.sin(2.2) * 0.55, h, 0); return g; })(), '#5b4a2c');
+    return mergeGeometries(parts);
+  }
+
+  // deciduous: tapered trunk, two forks, layered canopy
+  const h = range(r, 3.8, 5.4);
+  const trunk = new THREE.CylinderGeometry(0.2, 0.38, h, 8); trunk.translate(0, h / 2, 0);
+  add(trunk, bark);
+  for (const s of [-1, 1]) {
+    const fork = new THREE.CylinderGeometry(0.1, 0.16, 1.5, 5);
+    fork.rotateZ(s * 0.55);
+    fork.translate(s * 0.45, h * 0.86, 0);
+    add(fork, bark);
+  }
+  const blobs = 4 + Math.floor(r() * 2);
+  for (let i = 0; i < blobs; i++) {
+    const rad = range(r, 1.3, 2.5);
+    const s = new THREE.SphereGeometry(rad, 8, 6);
+    s.translate(range(r, -1.3, 1.3), h + range(r, 0.1, 2.0), range(r, -1.3, 1.3));
+    add(s, LEAF[(r() * LEAF.length) | 0]);
+  }
+  return mergeGeometries(parts);
+}
+
+/* ── main entry ──────────────────────────────────────────────────────────── */
+
+export async function buildCity(engine, physics, textures, report = () => {}, yieldFrame = async () => {}) {
+  const root = new THREE.Group();
+  root.name = 'city';
+  engine.scene.add(root);
+
+  const B = createBuilder(textures, physics);
+  const out = { signs: [] };
+  const r = rng(20260315);
+
+  /* ground + collider ---------------------------------------------------- */
+  // `spanAll` keeps map-wide pieces out of the spatial tiles — a 470 m quad
+  // would inflate its tile's bounding sphere and defeat frustum culling.
+  B.quad('road', WORLD_EDGE * 2, WORLD_EDGE * 2, 0, 0, 0, { tile: true, uPer: 9, vPer: 9, color: '#c9ced4', spanAll: true });
+  physics.staticBox(0, -2, 0, WORLD_EDGE, 2, WORLD_EDGE, { kind: 'ground' });
+
+  // rock skirt so the map edge isn't a floating slab
+  for (const [ax, az, w, d] of [
+    [0, WORLD_EDGE + 3, WORLD_EDGE * 2 + 12, 6],
+    [0, -WORLD_EDGE - 3, WORLD_EDGE * 2 + 12, 6],
+    [WORLD_EDGE + 3, 0, 6, WORLD_EDGE * 2 + 12],
+    [-WORLD_EDGE - 3, 0, 6, WORLD_EDGE * 2 + 12],
+  ]) B.box('concrete', w, 8, d, ax, -3.9, az, { color: '#3c4048', tile: true, uPer: 6, vPer: 6, spanAll: true });
+
+  report(0.05);
+  await yieldFrame();
+
+  /* sidewalks ------------------------------------------------------------ */
+  for (let i = 0; i < GRID; i++) {
+    for (let j = 0; j < GRID; j++) {
+      const [cx, cz] = cellCenter(i, j);
+      B.box('sidewalk', BLOCK, SIDEWALK_H, BLOCK, cx, SIDEWALK_H / 2, cz, { tile: true, uPer: 3.4, vPer: 3.4, color: '#c8ccd2' });
+      physics.staticBox(cx, SIDEWALK_H / 2, cz, BLOCK / 2, SIDEWALK_H / 2, BLOCK / 2, { kind: 'ground' });
+      // kerb lip
+      for (const s of [-1, 1]) {
+        B.box('concrete', BLOCK, 0.2, 0.5, cx, SIDEWALK_H - 0.02, cz + s * (BLOCK / 2 - 0.25), { color: '#9aa0a7' });
+        B.box('concrete', 0.5, 0.2, BLOCK, cx + s * (BLOCK / 2 - 0.25), SIDEWALK_H - 0.02, cz, { color: '#9aa0a7' });
+      }
+    }
+  }
+
+  // promenade ring outside the grid
+  for (const [ax, az, w, d] of [
+    [0, HALF + 13, WORLD_EDGE * 2, 10],
+    [0, -HALF - 13, WORLD_EDGE * 2, 10],
+    [HALF + 13, 0, 10, WORLD_EDGE * 2],
+    [-HALF - 13, 0, 10, WORLD_EDGE * 2],
+  ]) {
+    B.box('sidewalk', w, SIDEWALK_H, d, ax, SIDEWALK_H / 2, az, { tile: true, uPer: 3.4, vPer: 3.4, color: '#c4c9cf', spanAll: true });
+    physics.staticBox(ax, SIDEWALK_H / 2, az, w / 2, SIDEWALK_H / 2, d / 2, { kind: 'ground' });
+  }
+  // sea wall — keeps the player and the car on the island
+  for (const [ax, az, w, d] of [
+    [0, WORLD_EDGE - 1, WORLD_EDGE * 2, 1.2],
+    [0, -WORLD_EDGE + 1, WORLD_EDGE * 2, 1.2],
+    [WORLD_EDGE - 1, 0, 1.2, WORLD_EDGE * 2],
+    [-WORLD_EDGE + 1, 0, 1.2, WORLD_EDGE * 2],
+  ]) B.box('concrete', w, 1.7, d, ax, 0.85, az, { collide: true, color: '#b3b8bf', tile: true, uPer: 4, vPer: 2, data: { kind: 'wall' }, spanAll: true });
+
+  report(0.18);
+  await yieldFrame();
+
+  /* road markings -------------------------------------------------------- */
+  const nearAnyLine = (v) => ROAD_LINES.some((L) => Math.abs(v - L) < ROAD_HALF + 2);
+
+  const EDGE_SEGS = 8;
+  const SEG_LEN = (WORLD_EDGE * 2) / EDGE_SEGS;
+
+  for (const L of ROAD_LINES) {
+    // Solid edge lines, cut into segments so each lands in its own tile.
+    for (let s = 0; s < EDGE_SEGS; s++) {
+      const c = -WORLD_EDGE + SEG_LEN * (s + 0.5);
+      B.quad('markings', 0.22, SEG_LEN, L - ROAD_HALF + 0.7, 0.03, c, { color: '#d9d4c4' });
+      B.quad('markings', 0.22, SEG_LEN, L + ROAD_HALF - 0.7, 0.03, c, { color: '#d9d4c4' });
+      B.quad('markings', SEG_LEN, 0.22, c, 0.031, L - ROAD_HALF + 0.7, { color: '#d9d4c4' });
+      B.quad('markings', SEG_LEN, 0.22, c, 0.031, L + ROAD_HALF - 0.7, { color: '#d9d4c4' });
+    }
+
+    // dashed centre lines, skipped through junctions
+    for (let t = -WORLD_EDGE + 3; t < WORLD_EDGE; t += 7) {
+      if (!nearAnyLine(t)) {
+        B.quad('markings', 0.26, 3.6, L, 0.032, t, { color: '#e8dfbe' });
+        B.quad('markings', 3.6, 0.26, t, 0.033, L, { color: '#e8dfbe' });
+      }
+    }
+  }
+
+  // zebra crossings on every junction approach
+  for (const LX of ROAD_LINES) {
+    for (const LZ of ROAD_LINES) {
+      if (Math.abs(LX) > HALF || Math.abs(LZ) > HALF) continue;
+      for (const s of [-1, 1]) {
+        for (let k = 0; k < 6; k++) {
+          const o = -6.2 + k * 2.5;
+          B.quad('markings', 1.3, 3.2, LX + o, 0.036, LZ + s * (ROAD_HALF + 1.9), { color: '#e9e6da' });
+          B.quad('markings', 3.2, 1.3, LX + s * (ROAD_HALF + 1.9), 0.037, LZ + o, { color: '#e9e6da' });
+        }
+      }
+    }
+  }
+
+  report(0.34);
+  await yieldFrame();
+
+  /* filler blocks -------------------------------------------------------- */
+  const maxD = Math.hypot(3, 3);
+  for (let i = 0; i < GRID; i++) {
+    for (let j = 0; j < GRID; j++) {
+      if (isDistrictCell(i, j)) continue;
+      const [cx, cz] = cellCenter(i, j);
+      const downtown = clamp(1 - Math.hypot(i - 3, j - 3) / maxD, 0, 1);
+      fillerBlock(B, r, cx, cz, downtown * downtown);
+    }
+    report(0.34 + (i / GRID) * 0.3);
+    await yieldFrame();
+  }
+
+  /* landmarks ------------------------------------------------------------ */
+  for (const d of districts) {
+    buildLandmark(B, d, out);
+    await yieldFrame();
+  }
+  report(0.76);
+
+  /* traffic lights at the four plaza junctions --------------------------- */
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const x = sx * 31, z = sz * 31;
+    B.cylinder('metal', 0.16, 0.22, 6.4, 8, x, 3.2, z, { color: '#39414a' });
+    B.cylinder('metal', 0.12, 0.12, 3.2, 6, x + sx * 1.6, 6.2, z, { rotZ: Math.PI / 2, color: '#39414a' });
+    B.box('metal', 0.5, 1.5, 0.5, x + sx * 3.1, 5.7, z, { color: '#242a31' });
+    B.sphere('neon', 0.17, 6, 5, x + sx * 3.1, 6.2, z + 0.28, { color: '#e74c3c' });
+    B.sphere('neon', 0.17, 6, 5, x + sx * 3.1, 5.7, z + 0.28, { color: '#4d3a10' });
+    B.sphere('neon', 0.17, 6, 5, x + sx * 3.1, 5.2, z + 0.28, { color: '#123a1c' });
+  }
+
+  const meshes = B.finalize(root);
+
+  /* signs ---------------------------------------------------------------- */
+  const signGroup = new THREE.Group();
+  out.signs.forEach((s) => signGroup.add(s));
+  root.add(signGroup);
+
+  report(0.84);
+  await yieldFrame();
+
+  /* street lamps (instanced) --------------------------------------------- */
+  // Lamps live on the pavement (road half-width + 1.5 m) with the arm
+  // overhanging the carriageway. Local +X is the arm, so world arm direction
+  // is (cos rot, −sin rot).
+  const onPavement = (t) => !ROAD_LINES.some((L) => Math.abs(t - L) < ROAD_HALF + 3);
+  const lampPositions = [];
+  for (const L of ROAD_LINES) {
+    for (let t = -HALF + 12; t <= HALF - 12; t += LAMP_SPACING) {
+      if (!onPavement(t)) continue;
+      lampPositions.push([L + ROAD_HALF + 1.5, t, Math.PI]);        // arm → −X
+      lampPositions.push([t, L - ROAD_HALF - 1.5, -Math.PI / 2]);   // arm → +Z
+    }
+  }
+
+  const lampGeo = lampGeometry();
+  const lampMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.45 });
+  const lamps = new THREE.InstancedMesh(lampGeo, lampMat, lampPositions.length);
+  lamps.castShadow = true;
+  lamps.receiveShadow = false;
+
+  const bulbGeo = new THREE.BoxGeometry(1.15, 0.14, 0.5);
+  const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffd9a0, fog: true });
+  const bulbs = new THREE.InstancedMesh(bulbGeo, bulbMat, lampPositions.length);
+
+  const poolGeo = new THREE.PlaneGeometry(16, 16);
+  poolGeo.rotateX(-Math.PI / 2);
+  const poolMat = new THREE.MeshBasicMaterial({
+    map: textures.glow, color: 0xffc073, transparent: true, opacity: 0,
+    blending: THREE.AdditiveBlending, depthWrite: false, fog: true,
+  });
+  const pools = new THREE.InstancedMesh(poolGeo, poolMat, lampPositions.length);
+  pools.renderOrder = 2;
+
+  const m4 = new THREE.Matrix4(), qq = new THREE.Quaternion(), sc = new THREE.Vector3(1, 1, 1), pv = new THREE.Vector3();
+  lampPositions.forEach(([x, z, rot], k) => {
+    qq.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rot);
+    m4.compose(pv.set(x, SIDEWALK_H, z), qq, sc);
+    lamps.setMatrixAt(k, m4);
+    // bulb + light pool sit at the end of the 2.1 m arm
+    const ax = x + Math.cos(rot) * 2.1;
+    const az = z - Math.sin(rot) * 2.1;
+    m4.compose(pv.set(ax, SIDEWALK_H + 8.1, az), qq, sc);
+    bulbs.setMatrixAt(k, m4);
+    m4.compose(pv.set(ax, 0.07, az), qq, sc);
+    pools.setMatrixAt(k, m4);
+  });
+  lamps.instanceMatrix.needsUpdate = bulbs.instanceMatrix.needsUpdate = pools.instanceMatrix.needsUpdate = true;
+  root.add(lamps, bulbs, pools);
+
+  // lamp poles are thin — one slim collider each so you can't walk through
+  lampPositions.forEach(([x, z]) => physics.staticBox(x, 4, z, 0.3, 4, 0.3, { kind: 'lamp' }));
+
+  report(0.9);
+  await yieldFrame();
+
+  /* street trees (three instanced species) ------------------------------- */
+  const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
+  const treeSpots = [];
+  for (const L of ROAD_LINES) {
+    for (let t = -HALF + 22; t <= HALF - 22; t += 21) {
+      if (!onPavement(t) || Math.abs(t) < 30) continue;
+      treeSpots.push([L - ROAD_HALF - 2.4, t]);
+      treeSpots.push([t, L + ROAD_HALF + 2.4]);
+    }
+  }
+  for (let k = 0; k < 26; k++) {
+    const a = (k / 26) * Math.PI * 2;
+    treeSpots.push([Math.cos(a) * (HALF + 12), Math.sin(a) * (HALF + 12)]);
+  }
+  // Split the spots between species, then one InstancedMesh per species.
+  const SPECIES = [
+    { kind: 'deciduous', seed: 99, share: 0.6 },
+    { kind: 'conifer', seed: 131, share: 0.25 },
+    { kind: 'palm', seed: 173, share: 0.15 },
+  ];
+  const assigned = treeSpots.map(() => {
+    const roll = r();
+    let acc = 0;
+    for (const s of SPECIES) { acc += s.share; if (roll <= acc) return s.kind; }
+    return 'deciduous';
+  });
+
+  const treeGeos = [];
+  const treeMeshes = [];
+  const upAxis = new THREE.Vector3(0, 1, 0);
+  for (const spec of SPECIES) {
+    const idx = treeSpots.map((_, i) => i).filter((i) => assigned[i] === spec.kind);
+    if (!idx.length) continue;
+    const geo = treeGeometry(spec.seed, spec.kind);
+    treeGeos.push(geo);
+    const mesh = new THREE.InstancedMesh(geo, treeMat, idx.length);
+    mesh.castShadow = true;
+    idx.forEach((spotIndex, n) => {
+      const [x, z] = treeSpots[spotIndex];
+      const s = 0.82 + r() * 0.5;
+      qq.setFromAxisAngle(upAxis, r() * Math.PI * 2);
+      m4.compose(pv.set(x, SIDEWALK_H, z), qq, sc.set(s, s * (0.9 + r() * 0.3), s));
+      mesh.setMatrixAt(n, m4);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    root.add(mesh);
+    treeMeshes.push(mesh);
+  }
+  sc.set(1, 1, 1);
+
+  /* ocean ---------------------------------------------------------------- */
+  const waterA = textures.water;
+  const ocean = new THREE.Mesh(
+    new THREE.PlaneGeometry(2600, 2600, 1, 1),
+    new THREE.MeshStandardMaterial({
+      color: 0x11314a, roughness: 0.08, metalness: 0.16,
+      normalMap: waterA, normalScale: new THREE.Vector2(0.55, 0.55),
+      fog: true,
+    }),
+  );
+  ocean.rotation.x = -Math.PI / 2;
+  ocean.position.y = -1.6;
+  ocean.receiveShadow = false;
+  waterA.repeat.set(90, 90);
+  root.add(ocean);
+
+  /* plaza hologram ring --------------------------------------------------- */
+  const holo = new THREE.Group();
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0xf5c518, transparent: true, opacity: 0.5,
+    blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: true,
+  });
+  for (let i = 0; i < 3; i++) {
+    const t = new THREE.Mesh(new THREE.TorusGeometry(3.4 + i * 1.5, 0.06 + i * 0.02, 6, 48), ringMat);
+    t.rotation.x = Math.PI / 2;
+    t.position.y = 5.6 + i * 2.4;
+    t.userData.spin = (i % 2 ? -1 : 1) * (0.32 - i * 0.07);
+    holo.add(t);
+  }
+  holo.position.set(0, SIDEWALK_H, -13);
+  root.add(holo);
+
+  report(1);
+
+  /* ── runtime hooks ────────────────────────────────────────────────────── */
+  const oceanDay = new THREE.Color(0x1c4f74);
+  const oceanNight = new THREE.Color(0x061320);
+  let scroll = 0;
+
+  return {
+    root, meshes, signs: out.signs, ocean, holo, trees: treeMeshes,
+    setNight(n) {
+      B.setNight(n);
+      bulbMat.color.setRGB(1, 0.85 + n * 0.05, 0.62 + n * 0.06).multiplyScalar(0.35 + n * 0.65);
+      // Wider, stronger pools: they are the only thing that reads as a light
+      // source at street level, since 200 point lights is not an option.
+      poolMat.opacity = n * 0.62;
+      pools.visible = n > 0.03;
+      ocean.material.color.copy(oceanDay).lerp(oceanNight, n);
+      ocean.material.roughness = lerp(0.08, 0.03, n);
+      ringMat.opacity = 0.34 + n * 0.4;
+    },
+    update(dt, t, camPos) {
+      scroll += dt * 0.014;
+      waterA.offset.set(scroll, scroll * 0.63);
+      ocean.position.x = camPos.x;
+      ocean.position.z = camPos.z;
+      for (const ring of holo.children) ring.rotation.z += ring.userData.spin * dt;
+      holo.children[1].position.y = 8.0 + Math.sin(t * 0.9) * 0.32;
+    },
+    dispose() {
+      B.dispose();
+      lampGeo.dispose(); lampMat.dispose(); bulbGeo.dispose(); bulbMat.dispose();
+      poolGeo.dispose(); poolMat.dispose(); treeMat.dispose();
+      treeGeos.forEach((g) => g.dispose());
+      ringMat.dispose();
+      out.signs.forEach((s) => { s.geometry.dispose(); s.material.map?.dispose(); s.material.dispose(); });
+    },
+  };
+}

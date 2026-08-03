@@ -1,6 +1,6 @@
 MIT License
 
-Copyright (c) 2022 Avishake Adhikary
+Copyright (c) 2026 Avishake Adhikary
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -19,4 +19,13 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-0 comments on commit 960eec2
+
+---
+
+The CV content rendered by this application (roles, dates, publications,
+projects, certificates and contact details) belongs to Avishake Adhikary and
+is not covered by the licence above.
+
+Third-party code in vendor/ ships under its own terms:
+  three.js  — MIT, see vendor/three/LICENSE
+  Rapier    — Apache-2.0, see vendor/rapier/LICENSE

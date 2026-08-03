@@ -1,0 +1,117 @@
+const $ = (id) => document.getElementById(id);
+
+/** Objective strip, stat counters, context prompt, toasts and the big banner. */
+export function createHUD() {
+  const root = $('hud');
+  const objText = $('obj-text');
+  const objBar = $('obj-progress').firstElementChild;
+  const xpEl = $('stat-xp');
+  const clockEl = $('clock');
+  const promptEl = $('prompt');
+  const promptKey = $('prompt-key');
+  const promptText = $('prompt-text');
+  const toasts = $('toasts');
+  const banner = $('banner');
+  const bannerSub = $('banner-sub');
+  const bannerMain = $('banner-main');
+  const speedo = $('speedo');
+  const speedoV = $('speedo-v');
+  const speedoG = $('speedo-g');
+  const cheats = $('cheats');
+
+  const counters = {
+    dist: $('stat-dist'),
+    cert: $('stat-cert'),
+    pub: $('stat-pub'),
+    proj: $('stat-proj'),
+    repo: $('stat-repo'),
+  };
+  const repoChip = $('stat-repo-chip');
+
+  let shownXp = 0;
+  let bannerTimer = 0;
+  let promptSig = '';
+
+  const api = {
+    show() { root.hidden = false; },
+    hide() { root.hidden = true; },
+
+    setObjective(text, progress = 0) {
+      if (objText.textContent !== text) objText.textContent = text;
+      objBar.style.width = `${Math.round(progress * 100)}%`;
+    },
+
+    setXp(value) {
+      if (value === shownXp) return;
+      shownXp = value;
+      xpEl.textContent = value.toLocaleString('en-US');
+      xpEl.classList.remove('bump');
+      void xpEl.offsetWidth;                 // restart the animation
+      xpEl.classList.add('bump');
+    },
+
+    setCounter(kind, have, total) {
+      const el = counters[kind];
+      if (!el) return;
+      el.textContent = `${have}/${total}`;
+      el.parentElement.classList.toggle('done', have >= total);
+    },
+
+    /** The GitHub chip only appears once we know there is something to collect. */
+    showRepoCounter(show) { repoChip.hidden = !show; },
+
+    setClock(str) { if (clockEl.textContent !== str) clockEl.textContent = str; },
+
+    prompt(key, text) {
+      const sig = `${key}|${text}`;
+      if (sig === promptSig) return;
+      promptSig = sig;
+      promptKey.textContent = key;
+      promptText.textContent = text;
+      promptEl.hidden = false;
+    },
+
+    hidePrompt() {
+      if (!promptSig) return;
+      promptSig = '';
+      promptEl.hidden = true;
+    },
+
+    toast({ icon = '◈', title, sub = '', tone = '' }) {
+      const el = document.createElement('div');
+      el.className = `toast ${tone}`;
+      el.innerHTML = `<span class="t-ic">${icon}</span><div><b></b>${sub ? '<small></small>' : ''}</div>`;
+      el.querySelector('b').textContent = title;
+      if (sub) el.querySelector('small').textContent = sub;
+      toasts.appendChild(el);
+      setTimeout(() => {
+        el.classList.add('out');
+        setTimeout(() => el.remove(), 420);
+      }, 3600);
+      while (toasts.children.length > 4) toasts.firstElementChild.remove();
+    },
+
+    banner(sub, main) {
+      bannerSub.textContent = sub;
+      bannerMain.textContent = main;
+      banner.hidden = true;
+      void banner.offsetWidth;
+      banner.hidden = false;
+      clearTimeout(bannerTimer);
+      bannerTimer = setTimeout(() => { banner.hidden = true; }, 3500);
+    },
+
+    speedo(kmh, gear) {
+      speedo.hidden = false;
+      const v = String(Math.round(kmh));
+      const g = kmh < 2 ? 'N' : String(gear);
+      if (speedoV.textContent !== v) speedoV.textContent = v;
+      if (speedoG.textContent !== g) speedoG.textContent = g;
+    },
+    hideSpeedo() { speedo.hidden = true; },
+
+    fadeCheats(faded) { cheats.classList.toggle('faded', faded); },
+  };
+
+  return api;
+}

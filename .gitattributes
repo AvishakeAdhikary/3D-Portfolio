@@ -1,0 +1,9 @@
+# Normalise text to LF in the repository; the site is served as-is from it.
+* text=auto eol=lf
+
+# The vendored library bundles are third-party build output. Never touch them —
+# they should be byte-identical to what npm published.
+vendor/** -text -diff linguist-vendored
+
+# Keep GitHub's language stats about this project, not about three.js.
+*.min.js linguist-generated
