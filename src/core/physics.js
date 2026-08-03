@@ -23,21 +23,39 @@ export function createPhysics(RAPIER) {
   const _boxQ = new THREE.Quaternion();
   const _boxE = new THREE.Euler();
 
+  /**
+   * One shared fixed body carries every piece of immobile world geometry —
+   * ~990 colliders on a single body instead of one body each, which is the
+   * conventional shape for static level geometry and keeps `world.bodies` down
+   * to the things that actually move (991 → 129).
+   *
+   * It is *not* a step-time optimisation, though it was tried as one: measured
+   * either way, `world.step()` costs the same, so Rapier's per-step cost here
+   * tracks collider count rather than body count. Making the whole city solid
+   * roughly doubled the collider count and with it the step (0.78 ms → 1.44 ms),
+   * and that is simply the price of the collision it buys.
+   *
+   * Colliders are placed in this body's local frame, which is the world frame
+   * since it sits at the origin unrotated, so callers pass world coordinates
+   * exactly as they did when each got its own body.
+   */
+  const worldBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+
   /** `rotX` tilts the box (a ramp, say) — kept separate from `rotY` since almost
    *  every caller only ever needs the yaw and building a quaternion is wasted work. */
   function staticBox(x, y, z, hx, hy, hz, data = { kind: 'world' }, rotY = 0, rotX = 0) {
-    const bd = RAPIER.RigidBodyDesc.fixed().setTranslation(x, y, z);
+    const cd = RAPIER.ColliderDesc.cuboid(hx, hy, hz)
+      .setTranslation(x, y, z)
+      .setFriction(0.95)
+      .setRestitution(0.02);
     if (rotX) {
       _boxE.set(rotX, rotY, 0, 'YXZ');
       _boxQ.setFromEuler(_boxE);
-      bd.setRotation({ x: _boxQ.x, y: _boxQ.y, z: _boxQ.z, w: _boxQ.w });
+      cd.setRotation({ x: _boxQ.x, y: _boxQ.y, z: _boxQ.z, w: _boxQ.w });
     } else if (rotY) {
-      bd.setRotation(quatY(rotY));
+      cd.setRotation(quatY(rotY));
     }
-    const body = world.createRigidBody(bd);
-    const cd = RAPIER.ColliderDesc.cuboid(hx, hy, hz).setFriction(0.95).setRestitution(0.02);
-    tag(world.createCollider(cd, body), data);
-    return body;
+    return tag(world.createCollider(cd, worldBody), data);
   }
 
   /**
@@ -47,16 +65,16 @@ export function createPhysics(RAPIER) {
    * beside it).
    */
   function staticCylinder(x, y, z, halfHeight, radius, data = { kind: 'world' }, rotZ = 0) {
-    const bd = RAPIER.RigidBodyDesc.fixed().setTranslation(x, y, z);
+    const cd = RAPIER.ColliderDesc.cylinder(halfHeight, radius)
+      .setTranslation(x, y, z)
+      .setFriction(0.95)
+      .setRestitution(0.02);
     if (rotZ) {
       _boxE.set(0, 0, rotZ, 'YXZ');
       _boxQ.setFromEuler(_boxE);
-      bd.setRotation({ x: _boxQ.x, y: _boxQ.y, z: _boxQ.z, w: _boxQ.w });
+      cd.setRotation({ x: _boxQ.x, y: _boxQ.y, z: _boxQ.z, w: _boxQ.w });
     }
-    const body = world.createRigidBody(bd);
-    const cd = RAPIER.ColliderDesc.cylinder(halfHeight, radius).setFriction(0.95).setRestitution(0.02);
-    tag(world.createCollider(cd, body), data);
-    return body;
+    return tag(world.createCollider(cd, worldBody), data);
   }
 
   function dynamicBox(obj, hx, hy, hz, opts = {}) {
