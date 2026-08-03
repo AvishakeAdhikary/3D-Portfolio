@@ -97,6 +97,38 @@ export function createSky(engine) {
   dome.scale.setScalar(12);
   engine.scene.add(dome);
 
+  // A second, plain copy of the dome in its own scene, purely to be captured
+  // into the environment map. Capturing the live one would mean pulling it out
+  // of the main scene and putting it back every time.
+  const envScene = new THREE.Scene();
+  const envDome = new THREE.Mesh(dome.geometry, dome.material);
+  envDome.scale.setScalar(12);
+  envScene.add(envDome);
+
+  /**
+   * Environment map, regenerated from this very dome whenever the light has
+   * moved enough to matter. Without it `envMapIntensity` multiplies nothing, so
+   * every glass tower and metal rail was lit by diffuse alone and read as
+   * matte plastic. Rebuilt on a threshold rather than per-frame — a PMREM
+   * convolution is far too expensive for that, and the sky barely changes
+   * between frames.
+   */
+  const pmrem = new THREE.PMREMGenerator(engine.renderer);
+  pmrem.compileEquirectangularShader();
+  let envRT = null;
+  let envAtNight = -1;
+
+  function refreshEnvironment(force = false) {
+    if (!force && Math.abs(state.night - envAtNight) < 0.06) return;
+    envAtNight = state.night;
+    const prev = envRT;
+    // The dome is BackSide with depthWrite off, which is exactly what we want
+    // captured: colour only, from the inside.
+    envRT = pmrem.fromScene(envScene, 0, 0.1, 100);
+    engine.scene.environment = envRT.texture;
+    prev?.dispose();
+  }
+
   const sunDir = new THREE.Vector3();
   // Opens on a lit mid-afternoon (≈15:30) rather than deep golden hour: with the
   // sun any lower, every street sits in a building's shadow. The cycle then
@@ -208,12 +240,17 @@ export function createSky(engine) {
       // frame without the two systems' effects compounding over time.
       apply();
       dome.position.copy(cameraPos);
+      refreshEnvironment();
     },
 
+    refreshEnvironment,
     dispose() {
       dome.removeFromParent();
       dome.geometry.dispose();
       dome.material.dispose();
+      envRT?.dispose();
+      pmrem.dispose();
+      engine.scene.environment = null;
     },
   };
 }

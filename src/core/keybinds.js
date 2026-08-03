@@ -17,9 +17,14 @@ export const ACTIONS = [
   { id: 'jump',      label: 'Jump / handbrake', group: 'Movement', defaults: ['Space'] },
 
   { id: 'interact',  label: 'Open district file', group: 'Actions', defaults: ['KeyE'] },
-  { id: 'enterCar',  label: 'Enter / exit car',   group: 'Actions', defaults: ['KeyF'] },
+  { id: 'enterCar',  label: 'Enter / exit vehicle', group: 'Actions', defaults: ['KeyF'] },
   { id: 'flipCar',   label: 'Flip the car over',  group: 'Actions', defaults: ['KeyR'] },
   { id: 'callCar',   label: 'Call the car',       group: 'Actions', defaults: ['KeyG'] },
+
+  // Throttle and collective. Sprint doubles as throttle-up so a plane is
+  // flyable before you have read any of the controls.
+  { id: 'throttleUp',   label: 'Throttle / climb', group: 'Flying', defaults: ['ShiftLeft', 'ShiftRight'] },
+  { id: 'throttleDown', label: 'Throttle / descend', group: 'Flying', defaults: ['ControlLeft', 'KeyQ'] },
 
   { id: 'skills',    label: 'Skill wheel (hold)', group: 'Interface', defaults: ['Tab'] },
   { id: 'map',       label: 'City map',           group: 'Interface', defaults: ['KeyM'] },

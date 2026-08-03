@@ -749,6 +749,7 @@ export function createVehicle(engine, physics, audio, textures, spawn) {
   }
 
   return {
+    kind: 'car',
     group, seat, chassis, controller: vc, state: st,
     get position() { const t = chassis.translation(); return _pos.set(t.x, t.y, t.z); },
     get wheelSign() { return WHEEL_SIGN; },

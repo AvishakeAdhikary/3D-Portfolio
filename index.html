@@ -104,8 +104,13 @@
       <div class="radar-n" aria-hidden="true">N</div>
     </div>
     <div id="speedo" class="speedo" hidden>
-      <span id="speedo-v">0</span><span class="speedo-u">km/h</span>
-      <div class="gear">GEAR <b id="speedo-g">1</b></div>
+      <span id="speedo-v">0</span><span class="speedo-u" id="speedo-u">km/h</span>
+      <div class="gear" id="speedo-gear">GEAR <b id="speedo-g">1</b></div>
+      <div class="instr" id="instr" hidden>
+        <div>ALT <b id="instr-alt">0</b>m</div>
+        <div>THR <b id="instr-thr">0</b>%</div>
+      </div>
+      <div class="instr-warn" id="instr-warn" hidden>STALL</div>
     </div>
   </div>
 

@@ -18,10 +18,15 @@ import { createCrowd } from './world/crowd.js';
 import { createSkyTraffic } from './world/sky-traffic.js';
 import { createIslands } from './world/islands.js';
 import { createTrain } from './world/train.js';
+import {
+  createAirfield, PLANE_SPAWN, HELI_SPAWN, BOAT_SPAWN, HELIPADS,
+} from './world/airfield.js';
 import { fetchRepos, createRepoShards, reposDossierSection } from './world/repos.js';
 
 import { createPlayer } from './actors/player.js';
 import { createVehicle } from './actors/vehicle.js';
+import { createFlyer } from './actors/flyer.js';
+import { createBoat } from './actors/boat.js';
 import { createCameraRig } from './actors/camera-rig.js';
 
 import { createHUD } from './ui/hud.js';
@@ -88,11 +93,26 @@ export async function start({ RAPIER, loader }) {
   const skyTraffic = createSkyTraffic(engine, engine.quality);
   const islands = createIslands(engine, physics);
   const train = createTrain(engine, physics, engine.quality);
+  const airfield = createAirfield(engine, physics, textures, districtById);
 
   loader.set(0.90, 'Spawning actors');
   await nextFrame();
   const player = createPlayer(engine, physics, audio, SPAWN);
   const vehicle = createVehicle(engine, physics, audio, textures, CAR_SPAWN);
+  const plane = createFlyer(engine, physics, audio, 'plane', PLANE_SPAWN);
+  const heli = createFlyer(engine, physics, audio, 'heli', HELI_SPAWN);
+  const boat = createBoat(engine, physics, audio, BOAT_SPAWN);
+  /**
+   * Everything you can get into, in the order `nearestRide` prefers on a tie.
+   * The car keeps its own entry points because the summon autopilot and the
+   * radar blip are specific to it; the rest are interchangeable.
+   */
+  const rides = [vehicle, plane, heli, boat];
+  // Reach is measured from the body centre, so it has to cover the machine
+  // itself: the plane is 11 m across the wings, so 8 m put the boarding point
+  // inside its own wing and out of range at the same time.
+  const RIDE_REACH = { car: 4.6, plane: 13.0, heli: 10.0, boat: 9.0 };
+  const RIDE_LABEL = { car: 'the car', plane: 'the plane', heli: 'the helicopter', boat: 'the boat' };
   const camera = createCameraRig(engine, physics, player.collider);
   camera.snapBehind(SPAWN.yaw);
 
@@ -125,6 +145,7 @@ export async function start({ RAPIER, loader }) {
     taken: [],                // { icon, title, sub, kind } — for the backpack screen
     skin: settings.skin,      // character palette index
     waypoint: null,           // { x, z, name, color } set from the map, or null
+    ride: null,               // the vehicle/aircraft/boat being piloted, or null
   };
   if (settings.skin) player.character.setPalette(settings.skin);
 
@@ -343,39 +364,70 @@ export async function start({ RAPIER, loader }) {
 
   const _exit = new THREE.Vector3();
 
-  function enterCar() {
-    if (game.mode === 'car') return;
-    vehicle.cancelSummon();
-    game.summonState = 'idle';
-    game.mode = 'car';
-    player.setActive(false, vehicle.seat);
-    vehicle.setOccupied(true);
-    camera.setMode('car');
-    camera.snapBehind(vehicle.heading());
+  /** Whichever ride is close enough to climb into, nearest first. */
+  function nearestRide(pos) {
+    let best = null, bestD = Infinity;
+    for (const r of rides) {
+      const d = pos.distanceTo(r.position);
+      if (d < (RIDE_REACH[r.kind] ?? 5) && d < bestD) { best = r; bestD = d; }
+    }
+    return best;
+  }
+
+  const RIDE_HELP = {
+    car: () => `${keybinds.label('forward')}/${keybinds.label('back')} throttle · `
+      + `${keybinds.label('left')}/${keybinds.label('right')} steer · `
+      + `${keybinds.label('jump')} handbrake`,
+    plane: () => `${keybinds.label('throttleUp')}/${keybinds.label('throttleDown')} throttle · `
+      + `${keybinds.label('forward')}/${keybinds.label('back')} pitch · `
+      + `${keybinds.label('left')}/${keybinds.label('right')} roll`,
+    heli: () => `${keybinds.label('throttleUp')}/${keybinds.label('throttleDown')} collective · `
+      + `${keybinds.label('forward')}/${keybinds.label('back')} tilt · `
+      + `${keybinds.label('left')}/${keybinds.label('right')} yaw`,
+    boat: () => `${keybinds.label('forward')}/${keybinds.label('back')} throttle · `
+      + `${keybinds.label('left')}/${keybinds.label('right')} rudder`,
+  };
+  const RIDE_ICON = { car: '⛭', plane: '✈', heli: '⌖', boat: '⛵' };
+  const RIDE_TITLE = { car: 'In the car', plane: 'In the plane', heli: 'In the helicopter', boat: 'At the helm' };
+
+  function enterRide(ride) {
+    if (game.ride) return;
+    if (ride === vehicle) { vehicle.cancelSummon(); game.summonState = 'idle'; }
+    game.ride = ride;
+    game.mode = ride.kind;
+    player.setActive(false, ride.seat);
+    ride.setOccupied(true);
+    camera.setMode(ride.kind);
+    camera.snapBehind(ride.heading());
     audio.carEnter();
     touch?.setDriving(true);
     hud.toast({
-      icon: '⛭', title: 'In the car',
-      sub: `${keybinds.label('forward')}/${keybinds.label('back')} throttle · `
-        + `${keybinds.label('left')}/${keybinds.label('right')} steer · `
-        + `${keybinds.label('jump')} handbrake · ${keybinds.label('enterCar')} to step out`,
+      icon: RIDE_ICON[ride.kind], title: RIDE_TITLE[ride.kind],
+      sub: `${RIDE_HELP[ride.kind]()} · ${keybinds.label('enterCar')} to get out`,
     });
   }
 
-  function exitCar() {
-    if (game.mode !== 'car') return;
-    vehicle.exitPoint(_exit);
+  function exitRide() {
+    const ride = game.ride;
+    if (!ride) return;
+    ride.exitPoint(_exit);
+    game.ride = null;
     game.mode = 'foot';
-    vehicle.setOccupied(false);
+    ride.setOccupied(false);
     player.setActive(true);
     player.respawn(_exit.x, _exit.z, Math.max(0.8, _exit.y));
-    player.yaw = vehicle.heading() + Math.PI / 2;
+    player.yaw = ride.heading() + Math.PI / 2;
     camera.setMode('foot');
     audio.carEnter();
     audio.engineState(false, 0, 0);
     hud.hideSpeedo();
     touch?.setDriving(false);
   }
+
+  // Kept as named helpers: the pause menu, the phone and fast travel all reach
+  // for "the car" specifically.
+  function enterCar() { enterRide(vehicle); }
+  function exitCar() { if (game.ride) exitRide(); }
 
   /* ── summon ───────────────────────────────────────────────────────────── */
 
@@ -564,9 +616,13 @@ export async function start({ RAPIER, loader }) {
     if (input.pressed('jump') && game.mode === 'foot') player.jump();
 
     if (input.pressed('enterCar')) {
-      if (game.mode === 'car') exitCar();
-      else if (activePosition().distanceTo(vehicle.position) < 4.6) enterCar();
-      else callCar();
+      if (game.ride) exitRide();
+      else {
+        // Nothing within reach still summons the car, as it always has.
+        const r = nearestRide(activePosition());
+        if (r) enterRide(r);
+        else callCar();
+      }
     }
 
     if (input.pressed('flipCar') && game.mode === 'car') {
@@ -610,8 +666,9 @@ export async function start({ RAPIER, loader }) {
   /* ── helpers ──────────────────────────────────────────────────────────── */
 
   const _active = new THREE.Vector3();
+  const _threat = { x: 0, z: 0, speed: 0 };
   function activePosition() {
-    if (game.mode === 'car') return _active.copy(vehicle.position);
+    if (game.ride) return _active.copy(game.ride.position);
     return _active.copy(player.position);
   }
 
@@ -625,8 +682,12 @@ export async function start({ RAPIER, loader }) {
         : `Open the ${near.district.name} file`);
       return;
     }
-    if (game.mode === 'car') { hud.prompt(keybinds.label('enterCar'), 'Step out of the car'); return; }
-    if (pos.distanceTo(vehicle.position) < 4.6) { hud.prompt(keybinds.label('enterCar'), 'Get in the car'); return; }
+    if (game.ride) {
+      hud.prompt(keybinds.label('enterCar'), `Get out of ${RIDE_LABEL[game.ride.kind]}`);
+      return;
+    }
+    const near2 = nearestRide(pos);
+    if (near2) { hud.prompt(keybinds.label('enterCar'), `Get in ${RIDE_LABEL[near2.kind]}`); return; }
     if (game.summonState === 'driving') {
       const p = vehicle.summonProgress();
       hud.prompt(keybinds.label('callCar'), p ? `Car inbound — ${p.metres} m` : 'Car inbound…');
@@ -710,6 +771,8 @@ export async function start({ RAPIER, loader }) {
       islands.update(dt, elapsed);
       train.setNight(n);
       train.update(dt);
+      airfield.update(dt);
+      airfield.setNight(n);
       engine.focusShadow(engine.camera.position.x, engine.camera.position.z);
       engine.render();
       input.endFrame();
@@ -737,17 +800,37 @@ export async function start({ RAPIER, loader }) {
       sprint: playing && input.state.sprint,
       camYaw: camera.yaw,
       handbrake: playing && input.act('jump'),
+      // Aircraft read the raw stick: their chase camera does not re-align the
+      // way the car's does, so the mirroring above would fight the controls.
+      // Pitch is inverted so pulling back (S) raises the nose, as a stick does.
+      airX: rawMoveX,
+      airY: -rawMoveY,
+      throttleUp: playing && input.act('throttleUp'),
+      throttleDown: playing && input.act('throttleDown'),
     };
+    const airCmd = {
+      moveX: cmd.airX, moveY: cmd.airY,
+      throttleUp: cmd.throttleUp, throttleDown: cmd.throttleDown,
+    };
+    const boatCmd = { moveX: rawMoveX, moveY: rawMoveY };
 
     physics.step(dt, (fdt) => {
       if (game.mode === 'foot') player.fixedUpdate(fdt, cmd);
       vehicle.fixedUpdate(fdt, cmd);
+      plane.fixedUpdate(fdt, airCmd);
+      heli.fixedUpdate(fdt, airCmd);
+      boat.fixedUpdate(fdt, boatCmd);
     });
     physics.syncMeshes();
     props.update();
 
     player.render(dt, elapsed, camera);
     vehicle.render(dt, sky.night);
+    plane.render(dt, sky.night);
+    heli.render(dt, sky.night);
+    boat.render(dt, sky.night);
+    airfield.update(dt);
+    airfield.setNight(sky.night);
 
     const driving = game.mode === 'car';
     const autoDriving = vehicle.state.auto.active;
@@ -763,6 +846,22 @@ export async function start({ RAPIER, loader }) {
       // Ease the camera behind the car when the view stick is idle.
       if (playing && Math.abs(input.state.look.x) < 0.0005 && v.speed > 3.5 && cmd.moveY > 0.1) {
         camera.autoAlign(vehicle.heading(), 1.9, dt);
+      }
+    } else if (game.ride) {
+      const r = game.ride, rs = r.state;
+      if (r.kind === 'boat') {
+        hud.instruments({ speed: rs.kmh, unit: 'km/h', alt: null, throttle: Math.abs(rs.throttle), warn: false });
+      } else {
+        hud.instruments({
+          speed: rs.airspeed * 3.6, unit: 'km/h', alt: rs.altitude,
+          throttle: rs.throttle, warn: rs.stalled && rs.altitude > 3,
+        });
+      }
+      audio.engineState(true, rs.rpm, rs.throttle);
+      // Keep the boom trailing the aircraft when the view stick is idle, so a
+      // long flight does not end up looking sideways at your own tail.
+      if (playing && Math.abs(input.state.look.x) < 0.0005 && r.kind !== 'boat') {
+        camera.autoAlign(r.heading(), 1.1, dt);
       }
     } else {
       // The summoned car still needs an engine note while it drives itself in.
@@ -791,7 +890,11 @@ export async function start({ RAPIER, loader }) {
     traffic.setNight(night);
     traffic.update(dt, focus);
     crowd.setNight(night);
-    crowd.update(dt, focus);
+    // Hand the crowd whatever the player is driving so it can flinch from it.
+    _threat.x = focus.x;
+    _threat.z = focus.z;
+    _threat.speed = game.ride ? Math.abs(game.ride.state.speed ?? game.ride.state.airspeed ?? 0) : 0;
+    crowd.update(dt, focus, game.ride ? _threat : null);
     skyTraffic.setNight(night);
     skyTraffic.update(dt, focus);
     islands.update(dt, elapsed);
@@ -827,8 +930,10 @@ export async function start({ RAPIER, loader }) {
     // Player and vehicle each pull themselves back in bounds on their own, so
     // recovery cannot depend on this loop; all that's left is telling the player
     // it happened rather than teleporting them silently.
-    if (player.state.recoveries + vehicle.state.recoveries !== recoveriesSeen) {
-      recoveriesSeen = player.state.recoveries + vehicle.state.recoveries;
+    const totalRecoveries = player.state.recoveries
+      + rides.reduce((n, r) => n + r.state.recoveries, 0);
+    if (totalRecoveries !== recoveriesSeen) {
+      recoveriesSeen = totalRecoveries;
       hud.toast({ icon: '⚑', title: 'Pulled you back in bounds', sub: 'You left the city limits.', tone: 'accent' });
     }
 
@@ -1023,11 +1128,12 @@ export async function start({ RAPIER, loader }) {
     disposed = true;
     running = false;
     for (const sys of [
-      city, props, markers, traffic, crowd, shards, sky, weather, skyTraffic, islands, train,
-      player, vehicle, textures, audio, input, physics,
+      city, props, markers, traffic, crowd, shards, sky, weather, skyTraffic, islands, train, airfield,
+      player, vehicle, plane, heli, boat, textures, audio, input, physics,
     ]) {
       try { sys?.dispose?.(); } catch (e) { console.warn('dispose failed', e); }
     }
+    engine.dispose?.();
     engine.renderer.dispose();
   }
   window.addEventListener('pagehide', disposeAll);
@@ -1036,7 +1142,8 @@ export async function start({ RAPIER, loader }) {
   window.__city = {
     disposeAll,
     THREE, engine, physics, audio, input, player, vehicle, camera, city, markers, props, traffic, crowd,
-    shards, sky, weather, skyTraffic, islands, train, game, districts, districtById, keybinds, phone,
+    shards, sky, weather, skyTraffic, islands, train, airfield, plane, heli, boat, rides,
+    game, districts, districtById, keybinds, phone, enterRide, exitRide, nearestRide, HELIPADS,
     steerCal, repoResult, callCar, hiddenRoadSpot,
     /** Layout constants, so audits don't have to re-derive the grid. */
     consts: { CELL, BLOCK, ROAD, GRID, HALF, WORLD_EDGE, ROAD_HALF: ROAD / 2, CORE: BLOCK - 8 },

@@ -770,3 +770,19 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+/* Aircraft / boat instrument rows, sharing the speedo panel. */
+.instr {
+  display: flex; gap: 10px; margin-top: 4px;
+  font-family: var(--f-mono); font-size: 9.5px; letter-spacing: .14em; color: var(--muted);
+}
+.instr[hidden] { display: none; }
+.instr b { color: var(--ink); }
+.instr-warn {
+  margin-top: 4px; padding: 2px 6px; border-radius: 2px;
+  font-family: var(--f-mono); font-size: 9.5px; letter-spacing: .22em;
+  color: var(--on-accent); background: var(--accent-solid);
+  animation: stallBlink .55s steps(2, end) infinite;
+}
+.instr-warn[hidden] { display: none; }
+@keyframes stallBlink { 50% { opacity: .25; } }

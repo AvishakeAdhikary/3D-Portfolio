@@ -342,6 +342,76 @@ function radialAlpha(inner = 'rgba(255,255,255,1)', outer = 'rgba(255,255,255,0)
   return c;
 }
 
+
+/**
+ * Derive a tangent-space normal map from an albedo canvas.
+ *
+ * These surfaces are all drawn procedurally, so there is no authored height
+ * data — but the albedo's own luminance is a decent stand-in for it: mortar
+ * lines are darker than brick, panel gaps darker than panel. A Sobel gradient
+ * over luminance therefore lands bumps exactly where the drawn detail is, which
+ * is what makes a flat painted façade catch light like a surface.
+ *
+ * Generated at half the albedo resolution: a normal map carries low-frequency
+ * information and nobody can tell, and it keeps the bake cost down.
+ */
+function normalFromLuma(canvas, strength = 2.2) {
+  const S = Math.max(64, canvas.width >> 1);
+  const src = cv(S);
+  const sx = src.getContext('2d');
+  sx.drawImage(canvas, 0, 0, S, S);
+  const data = sx.getImageData(0, 0, S, S).data;
+
+  const luma = new Float32Array(S * S);
+  for (let i = 0; i < S * S; i++) {
+    luma[i] = (data[i * 4] * 0.299 + data[i * 4 + 1] * 0.587 + data[i * 4 + 2] * 0.114) / 255;
+  }
+
+  const out = cv(S);
+  const ox = out.getContext('2d');
+  const img = ox.createImageData(S, S);
+  const at = (x, y) => luma[((y + S) % S) * S + ((x + S) % S)];
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      // Sobel, wrapping at the edges so the map tiles like its albedo does.
+      const gx = (at(x + 1, y - 1) + 2 * at(x + 1, y) + at(x + 1, y + 1))
+               - (at(x - 1, y - 1) + 2 * at(x - 1, y) + at(x - 1, y + 1));
+      const gy = (at(x - 1, y + 1) + 2 * at(x, y + 1) + at(x + 1, y + 1))
+               - (at(x - 1, y - 1) + 2 * at(x, y - 1) + at(x + 1, y - 1));
+      const nx = -gx * strength, ny = -gy * strength, nz = 1;
+      const len = Math.hypot(nx, ny, nz);
+      const k = (y * S + x) * 4;
+      img.data[k] = ((nx / len) * 0.5 + 0.5) * 255;
+      img.data[k + 1] = ((ny / len) * 0.5 + 0.5) * 255;
+      img.data[k + 2] = ((nz / len) * 0.5 + 0.5) * 255;
+      img.data[k + 3] = 255;
+    }
+  }
+  ox.putImageData(img, 0, 0);
+  return out;
+}
+
+/**
+ * Roughness from albedo luminance. Darker patches on these materials are
+ * grouting, tar, dirt and shadowed recesses, all of which are rougher than the
+ * bright faces around them — so an inverted, compressed luminance is a usable
+ * roughness channel and costs one pass over the pixels.
+ */
+function roughFromLuma(canvas, lo = 0.55, hi = 1.0) {
+  const S = Math.max(64, canvas.width >> 1);
+  const src = cv(S);
+  const sx = src.getContext('2d');
+  sx.drawImage(canvas, 0, 0, S, S);
+  const d = sx.getImageData(0, 0, S, S);
+  for (let i = 0; i < S * S; i++) {
+    const l = (d.data[i * 4] * 0.299 + d.data[i * 4 + 1] * 0.587 + d.data[i * 4 + 2] * 0.114) / 255;
+    const v = Math.round((hi - (hi - lo) * l) * 255);
+    d.data[i * 4] = v; d.data[i * 4 + 1] = v; d.data[i * 4 + 2] = v; d.data[i * 4 + 3] = 255;
+  }
+  sx.putImageData(d, 0, 0);
+  return src;
+}
+
 /* ── Public factory ──────────────────────────────────────────────────────── */
 
 function crate() {
@@ -406,10 +476,31 @@ export function createTextures(renderer) {
 
   T.facade = {};
   T.facadeEmissive = {};
+  T.facadeNormal = {};
+  T.facadeRough = {};
   Object.keys(FACADES).forEach((style, i) => {
-    T.facade[style] = tex(facadeMap(style, 100 + i * 17), { aniso });
+    const albedo = facadeMap(style, 100 + i * 17);
+    T.facade[style] = tex(albedo, { aniso });
     T.facadeEmissive[style] = tex(facadeEmissive(style, 100 + i * 17), { aniso });
+    // Non-colour data, so these must stay in linear space.
+    T.facadeNormal[style] = tex(normalFromLuma(albedo, style === 'brick' ? 3.2 : 2.0), { srgb: false, aniso });
+    T.facadeRough[style] = tex(roughFromLuma(albedo, style === 'glass' ? 0.12 : 0.6), { srgb: false, aniso });
   });
+
+  // Ground and structural surfaces get the same treatment.
+  const surfaceSources = {
+    asphalt: [asphalt(), 2.6, 0.72],
+    sidewalk: [sidewalk(), 2.4, 0.78],
+    concrete: [concrete('#8b8f96', 41), 2.0, 0.74],
+    metal: [metal(), 1.6, 0.30],
+    crate: [crate(), 2.8, 0.8],
+  };
+  T.normal = {};
+  T.rough = {};
+  for (const [k, [canvas, strength, roughHi]] of Object.entries(surfaceSources)) {
+    T.normal[k] = tex(normalFromLuma(canvas, strength), { srgb: false, aniso });
+    T.rough[k] = tex(roughFromLuma(canvas, 0.45, roughHi), { srgb: false, aniso });
+  }
 
   T.glow = tex(radialAlpha(), { srgb: false, aniso: 1 });
   T.glow.wrapS = T.glow.wrapT = THREE.ClampToEdgeWrapping;

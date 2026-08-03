@@ -39,8 +39,13 @@ export function createCameraRig(engine, physics, excludeCollider) {
   let initialised = false;
 
   const PROFILE = {
-    foot: { height: 1.52, dist: 6.0, sideOffset: 0.55, fovBase: 58, fovKick: 0.85, follow: 13 },
-    car:  { height: 2.05, dist: 9.4, sideOffset: 0.0,  fovBase: 62, fovKick: 0.55, follow: 9.5 },
+    foot:  { height: 1.52, dist: 6.0,  sideOffset: 0.55, fovBase: 58, fovKick: 0.85, follow: 13 },
+    car:   { height: 2.05, dist: 9.4,  sideOffset: 0.0,  fovBase: 62, fovKick: 0.55, follow: 9.5 },
+    // Aircraft need a longer boom and a slacker follow so the horizon does not
+    // whip about, and no terrain pull-in — see `noClip` below.
+    plane: { height: 3.0,  dist: 20.0, sideOffset: 0.0,  fovBase: 66, fovKick: 0.5,  follow: 5.0, noClip: true },
+    heli:  { height: 3.0,  dist: 15.0, sideOffset: 0.0,  fovBase: 64, fovKick: 0.4,  follow: 6.0, noClip: true },
+    boat:  { height: 2.6,  dist: 12.5, sideOffset: 0.0,  fovBase: 62, fovKick: 0.5,  follow: 8.0 },
   };
   let profile = PROFILE.foot;
 
@@ -93,10 +98,16 @@ export function createCameraRig(engine, physics, excludeCollider) {
     _right.set(Math.cos(st.yaw), 0, -Math.sin(st.yaw));
     const anchor = desired.copy(smoothTarget).addScaledVector(_right, profile.sideOffset);
 
-    // pull in on anything between the character and the camera
+    // Pull in on anything between the subject and the camera. Skipped while
+    // flying: an aircraft's boom is 20 m and it spends its time over rooftops,
+    // so the pull-in would slam the camera into the cockpit on every pass over a
+    // building. Colliding with the world matters for the aircraft, not its
+    // camera.
     let dist = st.dist;
-    const hit = physics.raycast(anchor, dir, dist + 0.6, excludeCollider);
-    if (hit && hit.distance < dist + 0.6) dist = Math.max(1.25, hit.distance - 0.42);
+    if (!profile.noClip) {
+      const hit = physics.raycast(anchor, dir, dist + 0.6, excludeCollider);
+      if (hit && hit.distance < dist + 0.6) dist = Math.max(1.25, hit.distance - 0.42);
+    }
 
     camPos.copy(anchor).addScaledVector(dir, dist);
     if (camPos.y < 0.55) camPos.y = 0.55;

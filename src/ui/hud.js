@@ -17,6 +17,12 @@ export function createHUD() {
   const speedo = $('speedo');
   const speedoV = $('speedo-v');
   const speedoG = $('speedo-g');
+  const speedoU = $('speedo-u');
+  const speedoGear = $('speedo-gear');
+  const instr = $('instr');
+  const instrAlt = $('instr-alt');
+  const instrThr = $('instr-thr');
+  const instrWarn = $('instr-warn');
   const cheats = $('cheats');
   const wpChip = $('waypoint-chip');
   const wpArrow = $('wp-arrow');
@@ -108,12 +114,35 @@ export function createHUD() {
 
     speedo(kmh, gear) {
       speedo.hidden = false;
+      instr.hidden = true;
+      instrWarn.hidden = true;
+      speedoGear.hidden = false;
+      if (speedoU.textContent !== 'km/h') speedoU.textContent = 'km/h';
       const v = String(Math.round(kmh));
       const g = kmh < 2 ? 'N' : String(gear);
       if (speedoV.textContent !== v) speedoV.textContent = v;
       if (speedoG.textContent !== g) speedoG.textContent = g;
     },
-    hideSpeedo() { speedo.hidden = true; },
+
+    /**
+     * Aircraft and boat panel: the same readout reused, with altitude and
+     * throttle instead of a gear, and a stall warning. `alt` of null hides the
+     * altitude row, which is what the boat wants.
+     */
+    instruments({ speed, unit, alt, throttle, warn }) {
+      speedo.hidden = false;
+      speedoGear.hidden = true;
+      instr.hidden = false;
+      if (speedoU.textContent !== unit) speedoU.textContent = unit;
+      const v = String(Math.round(speed));
+      if (speedoV.textContent !== v) speedoV.textContent = v;
+      const a = alt == null ? '—' : String(Math.round(alt));
+      if (instrAlt.textContent !== a) instrAlt.textContent = a;
+      const t = String(Math.round(throttle * 100));
+      if (instrThr.textContent !== t) instrThr.textContent = t;
+      instrWarn.hidden = !warn;
+    },
+    hideSpeedo() { speedo.hidden = true; instr.hidden = true; instrWarn.hidden = true; },
 
     fadeCheats(faded) { cheats.classList.toggle('faded', faded); },
 

@@ -27,6 +27,10 @@ const HAIRS = [0x1a120c, 0x2f2118, 0x4a3628, 0x151312, 0x5a4a3a, 0x0f0d0b];
 const SHOES = [0x14181e, 0x22262c, 0x1b1f25, 0x2e2419];
 const BAGS = [0xb5352f, 0x2d6ca6, 0x3f8558, 0xd4a12e, 0x6b4b8f];
 
+/** Build and life stage, which drive proportions rather than just colour. */
+const BUILDS = ['thin', 'average', 'average', 'heavy'];
+const BEARDS = [0x2a1c12, 0x1a120c, 0x4a3628, 0x5a4a3a];
+
 const GREETINGS = [
   'Nice ride!', 'Hey, welcome!', 'Good luck out there!', 'Love the jacket!',
   "Beautiful day, isn't it?", 'Off exploring the city?', "You've got this!",
@@ -115,6 +119,13 @@ export function createCrowd(engine, physics, quality, seed = 5150) {
    * modest chest and long hair for women — rather than the one unisex block
    * everyone used to share.
    */
+  /**
+   * Build the torso for one pedestrian's palette. Proportions come from gender,
+   * build and life stage rather than colour alone: shoulder, chest, waist and hip
+   * widths move together, children get a larger head on a shorter body, and
+   * heavier builds carry it at the waist. The art style is blocky, so what reads
+   * at street distance is the silhouette rather than any detail.
+   */
   function torsoGeometry(p) {
     const parts = [];
     const chunk = (w, h, d, x, y, z, c) => {
@@ -124,19 +135,28 @@ export function createCrowd(engine, physics, quality, seed = 5150) {
     };
     const hex = (n) => `#${n.toString(16).padStart(6, '0')}`;
     const male = p.gender === 'm';
-    chunk(male ? 0.43 : 0.37, 0.50, 0.24, 0, 1.15, 0, hex(p.coat));         // torso
-    chunk(male ? 0.49 : 0.38, 0.10, 0.26, 0, 1.39, 0, hex(p.coat));        // shoulders
-    chunk(0.16, 0.30, 0.05, 0, 1.14, 0.13, hex(p.shirt));      // open collar
-    chunk(0.12, 0.09, 0.12, 0, 1.46, 0, hex(p.skin));          // neck
-    chunk(0.22, 0.24, 0.21, 0, 1.62, 0, hex(p.skin));          // head
-    chunk(0.235, 0.10, 0.225, 0, 1.73, -0.005, hex(p.hair));   // hair cap
-    if (male) {
-      chunk(0.235, 0.05, 0.09, 0, 1.68, -0.075, hex(p.hair));  // short nape
+    const child = p.age === 'child';
+    const g = p.build === 'heavy' ? 1.22 : p.build === 'thin' ? 0.86 : 1;
+    const headScale = child ? 1.22 : 1;
+    const shoulderW = (male ? 0.49 : 0.40) * g;
+    const chestW = (male ? 0.43 : 0.375) * g;
+    const waistW = (male ? 0.38 : 0.33) * (p.build === 'heavy' ? 1.34 : g);
+    const hipW = (male ? 0.33 : 0.385) * g;
+    chunk(chestW, 0.30, 0.24 * g, 0, 1.24, 0, hex(p.coat));                  // chest
+    chunk(waistW, 0.22, 0.235 * g, 0, 1.03, 0, hex(p.coat));                 // waist
+    chunk(shoulderW, 0.10, 0.26 * g, 0, 1.39, 0, hex(p.coat));               // shoulders
+    chunk(0.16, 0.30, 0.05, 0, 1.14, 0.125 * g, hex(p.shirt));               // open collar
+    chunk(0.12, 0.09, 0.12, 0, 1.46, 0, hex(p.skin));                        // neck
+    chunk(0.22 * headScale, 0.24 * headScale, 0.21 * headScale, 0, 1.62, 0, hex(p.skin));
+    chunk(0.235 * headScale, 0.10, 0.225 * headScale, 0, 1.73, -0.005, hex(p.hair));
+    if (p.hairLong) {
+      chunk(0.22, 0.46, 0.11, 0, 1.42, -0.13, hex(p.hair));                  // to the shoulder blades
     } else {
-      chunk(0.22, 0.46, 0.11, 0, 1.42, -0.13, hex(p.hair));    // hair falling to the shoulder blades
-      chunk(0.30, 0.13, 0.10, 0, 1.24, 0.145, hex(p.coat));    // modest chest
+      chunk(0.235 * headScale, 0.05, 0.09, 0, 1.68, -0.075, hex(p.hair));    // short nape
     }
-    chunk(male ? 0.32 : 0.36, 0.11, 0.25, 0, 0.87, 0, hex(p.trouser));      // hips
+    if (p.beard) chunk(0.19, 0.10, 0.06, 0, 1.53, 0.085, hex(p.beard));      // jaw
+    if (!male && !child) chunk(chestW * 0.72, 0.13, 0.10, 0, 1.30, 0.135, hex(p.coat));
+    chunk(hipW, 0.13, 0.25 * g, 0, 0.87, 0, hex(p.trouser));                 // hips / seat
     if (p.bag) {
       chunk(0.26, 0.30, 0.13, 0, 1.16, -0.19, hex(p.bag));     // backpack
       chunk(0.06, 0.34, 0.05, 0.13, 1.26, -0.06, hex(p.bag));  // straps
@@ -200,6 +220,8 @@ export function createCrowd(engine, physics, quality, seed = 5150) {
       cx: 0, cz: 0, s: 0, speed: 1.4, dir: 1, phase: 0, yaw: 0,
       alive: false, palette: null, scale: 1,
       greetTimer: 0, greetCooldown: 0,
+      // AI
+      idleTimer: 0, idleCooldown: 0, crossing: null, crossT: 0, startled: 0,
     });
   }
 
@@ -208,8 +230,16 @@ export function createCrowd(engine, physics, quality, seed = 5150) {
   const pick = (arr) => arr[Math.floor(r() * arr.length) % arr.length];
 
   function repaint(p) {
+    const male = r() > 0.5;
+    const child = r() > 0.86;
     const pal = {
-      gender: r() > 0.5 ? 'm' : 'f',
+      gender: male ? 'm' : 'f',
+      age: child ? 'child' : 'adult',
+      build: child ? 'thin' : pick(BUILDS),
+      // Long hair is decoupled from gender so it reads as a hairstyle rather
+      // than a gender flag: common on women, occasional on men.
+      hairLong: male ? r() > 0.85 : r() > 0.25,
+      beard: (!male || child) ? 0 : (r() > 0.55 ? pick(BEARDS) : 0),
       coat: pick(COATS),
       trouser: pick(TROUSERS),
       skin: pick(SKINS),
@@ -225,7 +255,8 @@ export function createCrowd(engine, physics, quality, seed = 5150) {
     // Limbs are shared geometry, so build is expressed as a per-instance
     // scale rather than a rebuild: broader and thicker for men, slimmer for
     // women. Only X/Z scale — Y stays 1 so nobody's height changes.
-    const bulk = pal.gender === 'm' ? 1.14 : 0.9;
+    const bulk = (pal.gender === 'm' ? 1.14 : 0.92)
+      * (pal.build === 'heavy' ? 1.2 : pal.build === 'thin' ? 0.85 : 1);
     p.armL.scale.set(bulk, 1, bulk);
     p.armR.scale.set(bulk, 1, bulk);
     p.legL.scale.set(bulk, 1, bulk);
@@ -271,7 +302,11 @@ export function createCrowd(engine, physics, quality, seed = 5150) {
     repaint(p);
     // A small height bias on top of the per-person spread — men trend a
     // little taller, women a little shorter, never enough to look uniform.
-    p.scale = range(r, 0.92, 1.08) + (p.palette.gender === 'm' ? 0.02 : -0.02);
+    // Children are markedly shorter; adults get a small gendered bias on top of
+    // the individual spread so a crowd never looks uniform.
+    p.scale = p.palette.age === 'child'
+      ? range(r, 0.62, 0.76)
+      : range(r, 0.92, 1.08) + (p.palette.gender === 'm' ? 0.02 : -0.02);
     p.root.scale.setScalar(p.scale);
     p.alive = true;
     p.root.visible = true;
@@ -311,9 +346,76 @@ export function createCrowd(engine, physics, quality, seed = 5150) {
     return out;
   }
 
+  /**
+   * Corner of the block ring nearest a perimeter parameter, which is where a
+   * pedestrian can legitimately step off to cross. Blocks are CELL apart, so the
+   * neighbour's ring is reached by walking straight across one road.
+   */
+  const SIDE = RING * 2;
+  const CORNERS = [0, SIDE, SIDE * 2, SIDE * 3];
+
+  /** Which way a given side of the ring faces, as a unit step in world space. */
+  const SIDE_NORMAL = [
+    [0, -1],   // k = 0 → the −Z edge
+    [1, 0],    // k = 1 → +X
+    [0, 1],    // k = 2 → +Z
+    [-1, 0],   // k = 3 → −X
+  ];
+
+  /**
+   * Begin crossing the road to the neighbouring block. The pedestrian leaves the
+   * ring, walks a straight line over the carriageway, and picks up the ring on
+   * the far side — which is what makes the crowd feel like it is going somewhere
+   * rather than pacing the same block forever.
+   */
+  function beginCrossing(p) {
+    const q = ((p.s % (SIDE * 4)) + SIDE * 4) % (SIDE * 4);
+    const k = Math.floor(q / SIDE);
+    const [nx, nz] = SIDE_NORMAL[k];
+    ringPoint(p.cx, p.cz, p.s, _p);
+    const toCx = p.cx + nx * CELL, toCz = p.cz + nz * CELL;
+    // Do not walk off the edge of the built grid.
+    if (Math.abs(toCx) > HALF || Math.abs(toCz) > HALF) return false;
+    /**
+     * Distance to the *near* edge of the neighbour's ring, not to its centre
+     * plus a ring — i.e. CELL minus both rings, which is the road plus its two
+     * pavements. Using the full CELL sent pedestrians 62 m, straight through the
+     * neighbouring block's buildings and out the far side, after which they were
+     * culled for being nowhere near the player.
+     */
+    const span = CELL - RING * 2;
+    p.crossing = {
+      fromX: _p.x, fromZ: _p.z,
+      toX: _p.x + nx * span, toZ: _p.z + nz * span,
+      cx: toCx, cz: toCz,
+      span,
+    };
+    p.crossT = 0;
+    return true;
+  }
+
+  /**
+   * Inverse of `ringPoint`: the perimeter parameter closest to a world point on
+   * (or near) a given block's ring. Used to rejoin the ring on the far side of a
+   * crossing, so a pedestrian carries on from where it actually arrived rather
+   * than snapping to a corner.
+   */
+  function nearestRingParam(cx, cz, x, z) {
+    const dx = x - cx, dz = z - cz;
+    if (dz <= -Math.abs(dx)) return ((x - (cx - RING)) / SIDE) * SIDE;
+    if (dx >= Math.abs(dz)) return SIDE + ((z - (cz - RING)) / SIDE) * SIDE;
+    if (dz >= Math.abs(dx)) return SIDE * 2 + (((cx + RING) - x) / SIDE) * SIDE;
+    return SIDE * 3 + (((cz + RING) - z) / SIDE) * SIDE;
+  }
+
   let respawnBudget = 0;
 
-  function update(dt, playerPos) {
+  /**
+   * @param threat optional `{ x, z, speed }` for whatever the player is driving.
+   *   A vehicle bearing down at speed startles pedestrians into backing off,
+   *   which is the difference between a crowd and a conveyor belt.
+   */
+  function update(dt, playerPos, threat) {
     // Cap churn so a fast drive doesn't rebuild the whole crowd in one frame.
     respawnBudget += dt * 6;
 
@@ -325,15 +427,68 @@ export function createCrowd(engine, physics, quality, seed = 5150) {
 
       const greeting = p.greetTimer > 0;
       p.greetCooldown -= dt;
+      p.idleCooldown -= dt;
+      p.startled = Math.max(0, p.startled - dt);
+      const idling = p.idleTimer > 0;
+      if (idling) p.idleTimer -= dt;
 
-      if (!greeting) {
-        p.s += p.speed * p.dir * dt;
-      }
-      ringPoint(p.cx, p.cz, p.s, _p);
       _prev.copy(p.root.position);
-      p.root.position.set(_p.x, 0.16 + (greeting ? 0 : Math.abs(Math.cos(p.phase)) * 0.03), _p.z);
+
+      if (p.crossing) {
+        // Straight line over the carriageway, then rejoin the far ring.
+        const cr = p.crossing;
+        p.crossT += (p.speed * 1.15 * dt) / cr.span;
+        if (p.crossT >= 1) {
+          p.cx = cr.cx;
+          p.cz = cr.cz;
+          // Re-enter the ring at the point we arrived at.
+          p.s = nearestRingParam(p.cx, p.cz, cr.toX, cr.toZ);
+          p.crossing = null;
+          ringPoint(p.cx, p.cz, p.s, _p);
+        } else {
+          _p.set(cr.fromX + (cr.toX - cr.fromX) * p.crossT, 0,
+            cr.fromZ + (cr.toZ - cr.fromZ) * p.crossT);
+        }
+      } else {
+        if (!greeting && !idling) {
+          // A startled pedestrian backs off rather than walking on.
+          p.s += p.speed * p.dir * (p.startled > 0 ? -1.6 : 1) * dt;
+        }
+        ringPoint(p.cx, p.cz, p.s, _p);
+
+        // At a corner, sometimes step off and cross to the next block; other
+        // times stop for a moment and look around.
+        if (!greeting && !idling && p.idleCooldown <= 0) {
+          const q = ((p.s % (SIDE * 4)) + SIDE * 4) % (SIDE * 4);
+          const nearCorner = CORNERS.some((c) => Math.abs(q - c) < 0.5)
+            || Math.abs(q - SIDE * 4) < 0.5;
+          if (nearCorner) {
+            const roll = r();
+            if (roll > 0.72 && beginCrossing(p)) {
+              p.idleCooldown = range(r, 6, 14);
+            } else if (roll < 0.16) {
+              p.idleTimer = range(r, 1.8, 5.0);
+              p.idleCooldown = range(r, 8, 20);
+            } else {
+              p.idleCooldown = range(r, 3, 8);
+            }
+          }
+        }
+      }
+
+      p.root.position.set(_p.x,
+        0.16 + (greeting || idling ? 0 : Math.abs(Math.cos(p.phase)) * 0.03), _p.z);
 
       const distToPlayer = Math.hypot(_p.x - playerPos.x, _p.z - playerPos.z);
+
+      if (threat && threat.speed > 6) {
+        const dth = Math.hypot(_p.x - threat.x, _p.z - threat.z);
+        if (dth < 9) {
+          p.startled = 1.1;
+          p.idleTimer = 0;
+          p.crossing = null;      // do not stroll into the road in front of it
+        }
+      }
 
       if (greeting) {
         // Face the player rather than the walking path while chatting.
@@ -361,6 +516,15 @@ export function createCrowd(engine, physics, quality, seed = 5150) {
         const fade = Math.min(1, (GREET_DURATION - p.greetTimer) * 4) * Math.min(1, p.greetTimer * 3);
         p.bubble.material.opacity = fade;
         if (p.greetTimer <= 0) { p.bubble.visible = false; p.greetCooldown = range(r, 22, 45); }
+      } else if (idling) {
+        // Standing about: settle the limbs and glance around.
+        const k = 1 - Math.exp(-7 * dt);
+        p.legL.rotation.x += (0 - p.legL.rotation.x) * k;
+        p.legR.rotation.x += (0 - p.legR.rotation.x) * k;
+        p.armL.rotation.x += (-0.1 - p.armL.rotation.x) * k;
+        p.armR.rotation.x += (0.1 - p.armR.rotation.x) * k;
+        p.yaw = dampAngle(p.yaw, p.yaw + Math.sin(p.phase * 0.35) * 0.02, 3, dt);
+        p.phase += dt;
       } else {
         p.phase += dt * p.speed * 3.1;
         const sw = Math.sin(p.phase);

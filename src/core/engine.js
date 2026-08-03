@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp } from './math.js';
+import { createPost } from './post.js';
 
 /**
  * `soft` picks PCFSoftShadowMap over PCFShadowMap. The soft filter takes ~4×
@@ -8,8 +9,8 @@ import { clamp } from './math.js';
  * hardware that can clearly afford it.
  */
 export const QUALITY = {
-  high:   { dpr: 1.75, shadows: true,  shadowSize: 2048, shadowSpan: 52, soft: false, props: 1.0, peds: 12, cars: 12 },
-  medium: { dpr: 1.25, shadows: true,  shadowSize: 1024, shadowSpan: 44, soft: false, props: 0.7, peds: 8,  cars: 8 },
+  high:   { dpr: 1.75, shadows: true,  shadowSize: 2048, shadowSpan: 52, soft: false, props: 1.0, peds: 14, cars: 12 },
+  medium: { dpr: 1.25, shadows: true,  shadowSize: 1024, shadowSpan: 44, soft: false, props: 0.7, peds: 9,  cars: 8 },
   low:    { dpr: 1.0,  shadows: false, shadowSize: 512,  shadowSpan: 38, soft: false, props: 0.4, peds: 4,  cars: 5 },
 };
 
@@ -60,6 +61,11 @@ export function createEngine() {
   let quality = QUALITY.high;
   let qualityName = 'high';
 
+  // Bloom + FXAA. Created after the renderer exists; `render` below routes
+  // through it, and it falls back to a plain forward render when disabled so the
+  // low tier costs exactly what it did before.
+  const post = createPost({ renderer, scene, camera });
+
   function applyQuality(name) {
     quality = QUALITY[name] || QUALITY.high;
     qualityName = name;
@@ -69,6 +75,7 @@ export function createEngine() {
     sun.shadow.mapSize.set(quality.shadowSize, quality.shadowSize);
     if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
     setShadowSpan(quality.shadowSpan);
+    post.applyQuality(name);
     resize();
     // Shadow type and map size are compiled into the shaders, so changing them
     // needs a recompile — but only for materials that actually read lights.
@@ -101,6 +108,7 @@ export function createEngine() {
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    post.resize();
   }
   window.addEventListener('resize', resize, { passive: true });
   resize();
@@ -125,7 +133,8 @@ export function createEngine() {
     renderer, scene, camera, sun, hemi, bounce, canvas,
     get quality() { return quality; },
     get qualityName() { return qualityName; },
-    applyQuality, focusShadow, resize, sunDir,
-    render: () => renderer.render(scene, camera),
+    applyQuality, focusShadow, resize, sunDir, post,
+    render: () => post.render(),
+    dispose() { post.dispose(); },
   };
 }

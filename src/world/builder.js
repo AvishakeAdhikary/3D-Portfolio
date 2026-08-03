@@ -26,9 +26,17 @@ export function createBuilder(textures, physics) {
   const finalized = [];         // merged meshes, kept so dispose can free them
   const T = textures;
 
+  /**
+   * `normalMap`/`roughnessMap` come from textures.js, derived from each albedo's
+   * own luminance — so the bumps land exactly on the drawn detail. `normalScale`
+   * is kept modest: these are inferred surfaces, not measured ones, and pushing
+   * them hard makes flat walls look like crumpled foil.
+   */
   function mat(map, o = {}) {
-    return new THREE.MeshStandardMaterial({
+    const m = new THREE.MeshStandardMaterial({
       map: map ?? null,
+      normalMap: o.normalMap ?? null,
+      roughnessMap: o.roughnessMap ?? null,
       vertexColors: true,
       roughness: o.roughness ?? 0.85,
       metalness: o.metalness ?? 0.04,
@@ -38,19 +46,29 @@ export function createBuilder(textures, physics) {
       envMapIntensity: o.envMapIntensity ?? 1,
       flatShading: !!o.flat,
     });
+    // Set after construction: passing `normalScale: undefined` to the
+    // constructor makes three warn about an undefined parameter.
+    if (o.normalMap) m.normalScale.setScalar(o.normalStrength ?? 0.7);
+    return m;
   }
 
+  const F = (style, o) => mat(T.facade[style], {
+    ...o,
+    normalMap: T.facadeNormal?.[style] ?? null,
+    roughnessMap: T.facadeRough?.[style] ?? null,
+    emissiveMap: T.facadeEmissive[style],
+  });
   const materials = {
-    facadeGlass:    mat(T.facade.glass,    { roughness: 0.26, metalness: 0.62, emissiveMap: T.facadeEmissive.glass }),
-    facadeOffice:   mat(T.facade.office,   { roughness: 0.70, metalness: 0.14, emissiveMap: T.facadeEmissive.office }),
-    facadeConcrete: mat(T.facade.concrete, { roughness: 0.90, metalness: 0.02, emissiveMap: T.facadeEmissive.concrete }),
-    facadeBrick:    mat(T.facade.brick,    { roughness: 0.95, metalness: 0.00, emissiveMap: T.facadeEmissive.brick }),
-    road:           mat(T.asphalt,         { roughness: 0.94 }),
-    concrete:       mat(T.concrete,        { roughness: 0.92 }),
-    plaza:          mat(T.plaza,           { roughness: 0.86 }),
-    sidewalk:       mat(T.sidewalk,        { roughness: 0.94 }),
-    grass:          mat(T.grass,           { roughness: 1.0 }),
-    metal:          mat(T.metal,           { roughness: 0.45, metalness: 0.72 }),
+    facadeGlass:    F('glass',    { roughness: 0.26, metalness: 0.62, normalStrength: 0.45, envMapIntensity: 1.5 }),
+    facadeOffice:   F('office',   { roughness: 0.70, metalness: 0.14, normalStrength: 0.7 }),
+    facadeConcrete: F('concrete', { roughness: 0.90, metalness: 0.02, normalStrength: 0.85 }),
+    facadeBrick:    F('brick',    { roughness: 0.95, metalness: 0.00, normalStrength: 1.0 }),
+    road:           mat(T.asphalt,  { roughness: 0.94, normalMap: T.normal?.asphalt, roughnessMap: T.rough?.asphalt, normalStrength: 0.55 }),
+    concrete:       mat(T.concrete, { roughness: 0.92, normalMap: T.normal?.concrete, roughnessMap: T.rough?.concrete, normalStrength: 0.6 }),
+    plaza:          mat(T.plaza,    { roughness: 0.86, normalMap: T.normal?.concrete, normalStrength: 0.5 }),
+    sidewalk:       mat(T.sidewalk, { roughness: 0.94, normalMap: T.normal?.sidewalk, roughnessMap: T.rough?.sidewalk, normalStrength: 0.7 }),
+    grass:          mat(T.grass,    { roughness: 1.0 }),
+    metal:          mat(T.metal,    { roughness: 0.45, metalness: 0.72, normalMap: T.normal?.metal, roughnessMap: T.rough?.metal, normalStrength: 0.5, envMapIntensity: 1.4 }),
     paint:          mat(null,              { roughness: 0.62, metalness: 0.08 }),
     dark:           mat(null,              { roughness: 0.78, metalness: 0.22 }),
     markings:       mat(null,              { roughness: 0.68 }),

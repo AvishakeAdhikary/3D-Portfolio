@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { rng, range, mergeGeometries, paintGeometry, clamp, lerp } from '../core/math.js';
 import { createBuilder } from './builder.js';
+import { inAirfield } from './airfield.js';
 import { buildLandmark } from './landmarks.js';
 import { CELL, BLOCK, GRID, HALF, WORLD_EDGE, cellCenter, districts, districtById, localToWorld } from '../data/districts.js';
 
@@ -26,6 +27,42 @@ const isDistrictCell = (() => {
 
 const STYLE_FOR = (h) => (h > 40 ? 'facadeGlass' : h > 22 ? 'facadeOffice' : h > 12 ? 'facadeConcrete' : 'facadeBrick');
 
+/**
+ * Zones. The grid used to run one height formula and one of four fixed layouts
+ * over every cell, which is exactly why it read as a repeating block — the same
+ * building, over and over, at slightly different heights.
+ *
+ * A zone is chosen per cell from its position and the seed, and then drives
+ * everything: how tall, how dense, which façade family, and which roof kit. The
+ * point is that two neighbouring cells now differ in *kind*, not just in scale.
+ */
+const ZONES = {
+  downtown:    { hMul: 1.35, split: 'tower',     styles: ['facadeGlass', 'facadeOffice'], shops: 0.5, lots: 0.0 },
+  midrise:     { hMul: 0.85, split: 'slabs',     styles: ['facadeOffice', 'facadeConcrete'], shops: 0.9, lots: 0.06 },
+  market:      { hMul: 0.45, split: 'fine',      styles: ['facadeBrick', 'facadeConcrete'], shops: 1.0, lots: 0.1 },
+  industrial:  { hMul: 0.40, split: 'sheds',     styles: ['facadeConcrete', 'facadeBrick'], shops: 0.15, lots: 0.22 },
+  residential: { hMul: 0.55, split: 'terrace',   styles: ['facadeBrick'], shops: 0.35, lots: 0.08 },
+  waterfront:  { hMul: 0.65, split: 'courtyard', styles: ['facadeConcrete', 'facadeBrick'], shops: 0.7, lots: 0.14 },
+};
+
+/**
+ * Pick a zone for cell (i, j). Downtown clusters on the plaza, industry sits
+ * inland on the south-west, the waterfront hugs the map edge, and the rest is
+ * seeded so a given city always regenerates identically.
+ */
+function zoneFor(i, j, r) {
+  const dx = i - 3, dz = j - 3;
+  const ring = Math.max(Math.abs(dx), Math.abs(dz));
+  const edge = ring >= 3;
+  const roll = r();
+  if (ring <= 1) return roll > 0.25 ? 'downtown' : 'midrise';
+  if (edge) return roll > 0.45 ? 'waterfront' : (roll > 0.2 ? 'market' : 'industrial');
+  if (dx < 0 && dz > 0) return roll > 0.5 ? 'industrial' : 'market';
+  if (roll > 0.62) return 'midrise';
+  if (roll > 0.3) return 'residential';
+  return 'market';
+}
+
 const TINTS = {
   facadeGlass:    ['#8fb6d4', '#7fa4c4', '#9dc6de', '#75a8cc', '#a3c9dd'],
   facadeOffice:   ['#b6bcc4', '#a7aeb8', '#c3c8cf', '#9ea6b0', '#cdd2d8'],
@@ -33,12 +70,16 @@ const TINTS = {
   facadeBrick:    ['#d9a58e', '#c99680', '#e3b49d', '#bd8a75', '#cf9c85'],
 };
 
-function fillerBlock(B, r, cx, cz, downtown) {
-  const layout = r();
-  const hi = lerp(13, 52, downtown) * range(r, 0.62, 1.5);
+function fillerBlock(B, r, cx, cz, downtown, zone) {
+  const Z = ZONES[zone] ?? ZONES.midrise;
+  const hi = lerp(13, 52, downtown) * Z.hMul * range(r, 0.72, 1.3);
 
   const put = (w, d, ox, oz, h) => {
-    const style = STYLE_FOR(h);
+    // Zone picks the façade family; height still decides within it, so a tall
+    // building in a brick district still reads as that district.
+    const style = Z.styles.includes(STYLE_FOR(h))
+      ? STYLE_FOR(h)
+      : Z.styles[(r() * Z.styles.length) | 0];
     const tint = TINTS[style][(r() * 5) | 0];
     const y = SIDEWALK_H + h / 2;
     const bx = cx + ox, bz = cz + oz;
@@ -76,7 +117,7 @@ function fillerBlock(B, r, cx, cz, downtown) {
     }
 
     // Ground-floor shopfront: canopy, glow strip and a slab of signage.
-    if (h > 8) {
+    if (h > 8 && r() < Z.shops) {
       const neon = ['#ff8a5c', '#46d4ff', '#ffd166', '#ff4f8b', '#7ad4b8', '#b18cff'][(r() * 6) | 0];
       B.box('neon', w * 0.72, 0.26, 0.14, bx, SIDEWALK_H + 4.2, bz + d / 2 + 0.09, { color: neon });
       B.box('neon', 0.14, 0.26, d * 0.72, bx + w / 2 + 0.09, SIDEWALK_H + 4.2, bz, { color: neon });
@@ -117,30 +158,70 @@ function fillerBlock(B, r, cx, cz, downtown) {
     }
   };
 
-  if (layout < 0.3) {
-    put(range(r, 24, CORE), range(r, 22, CORE), (r() - 0.5) * 3, (r() - 0.5) * 3, hi);
-  } else if (layout < 0.62) {
-    const along = r() > 0.5;
-    const a = range(r, 14, 19), b = CORE - a - 2;
-    if (along) {
-      put(a, CORE, -(CORE - a) / 2, 0, hi);
-      put(b, CORE, (CORE - b) / 2, 0, hi * range(r, 0.45, 0.9));
+  /**
+   * Recursive subdivision. Cut the plot in two along its longer axis, with the
+   * split point jittered so the halves are rarely equal, and recurse until the
+   * pieces are about the size the zone wants. That is what produces terraces of
+   * unequal widths, a corner shop beside a tall neighbour, and the occasional
+   * gap — rather than the four hand-authored arrangements this replaces.
+   */
+  function subdivide(x0, z0, x1, z1, depth, minSize, onPlot) {
+    const w = x1 - x0, d = z1 - z0;
+    const small = Math.min(w, d) < minSize * 1.8 || depth <= 0;
+    if (small || r() > 0.86) { onPlot(x0, z0, x1, z1); return; }
+    if (w >= d) {
+      const cut = x0 + w * range(r, 0.34, 0.66);
+      subdivide(x0, z0, cut - 0.8, z1, depth - 1, minSize, onPlot);
+      subdivide(cut + 0.8, z0, x1, z1, depth - 1, minSize, onPlot);
     } else {
-      put(CORE, a, 0, -(CORE - a) / 2, hi);
-      put(CORE, b, 0, (CORE - b) / 2, hi * range(r, 0.45, 0.9));
+      const cut = z0 + d * range(r, 0.34, 0.66);
+      subdivide(x0, z0, x1, cut - 0.8, depth - 1, minSize, onPlot);
+      subdivide(x0, cut + 0.8, x1, z1, depth - 1, minSize, onPlot);
     }
-  } else if (layout < 0.86) {
-    const s = CORE / 2 - 1.2;
-    for (const [ox, oz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-      put(s - 0.6, s - 0.6, ox * (s / 2 + 0.6), oz * (s / 2 + 0.6), hi * range(r, 0.28, 0.62));
-    }
-  } else {
-    // courtyard block
-    const t = range(r, 9, 12), h = hi * range(r, 0.34, 0.62);
-    put(CORE, t, 0, -(CORE - t) / 2, h);
-    put(CORE, t, 0, (CORE - t) / 2, h * range(r, 0.8, 1.1));
-    put(t, CORE - t * 2 - 1, -(CORE - t) / 2, 0, h * range(r, 0.8, 1.1));
-    put(t, CORE - t * 2 - 1, (CORE - t) / 2, 0, h * range(r, 0.8, 1.1));
+  }
+
+  const H = CORE / 2;
+  const plots = [];
+  const kit = {
+    tower:     { depth: 1, min: 20 },
+    slabs:     { depth: 2, min: 15 },
+    fine:      { depth: 3, min: 8 },
+    sheds:     { depth: 2, min: 13 },
+    terrace:   { depth: 3, min: 7 },
+    courtyard: { depth: 2, min: 11 },
+  }[Z.split];
+  subdivide(-H, -H, H, H, kit.depth, kit.min, (ax, az, bx, bz) => plots.push([ax, az, bx, bz]));
+
+  // A courtyard zone hollows its middle out; an industrial one leaves yards.
+  const cutMiddle = Z.split === 'courtyard';
+
+  for (const [ax, az, bx, bz] of plots) {
+    const pw = bx - ax, pd = bz - az;
+    if (pw < 4 || pd < 4) continue;
+    const ox = (ax + bx) / 2, oz = (az + bz) / 2;
+    if (cutMiddle && Math.abs(ox) < H * 0.4 && Math.abs(oz) < H * 0.4) continue;
+    // Vacant lots: a fenced gap reads as a real city far more than another box.
+    if (r() < Z.lots) { vacantLot(B, r, cx + ox, cz + oz, pw, pd); continue; }
+    // Height varies per plot, and small plots stay small — a 6 m frontage with a
+    // 40 m tower on it looks like a glitch, not a city.
+    const scale = clamp(Math.min(pw, pd) / 20, 0.28, 1);
+    const h = hi * range(r, 0.55, 1.15) * lerp(0.4, 1, scale);
+    put(pw - 1.4, pd - 1.4, ox, oz, Math.max(5, h));
+  }
+}
+
+/** A fenced vacant plot: hoarding, a bit of rubble, weeds. */
+function vacantLot(B, r, x, z, w, d) {
+  B.quad('road', w - 1, d - 1, x, SIDEWALK_H + 0.02, z, { tile: true, uPer: 6, vPer: 6, color: '#6f6a60' });
+  const hw = (w - 1) / 2, hd = (d - 1) / 2;
+  for (const s of [-1, 1]) {
+    B.box('metal', w - 1, 2.2, 0.16, x, SIDEWALK_H + 1.1, z + s * hd, { color: '#7d858f', collide: true, data: { kind: 'fence' } });
+    B.box('metal', 0.16, 2.2, d - 1, x + s * hw, SIDEWALK_H + 1.1, z, { color: '#7d858f', collide: true, data: { kind: 'fence' } });
+  }
+  for (let i = 0; i < 3; i++) {
+    B.box('concrete', range(r, 1.2, 2.6), range(r, 0.4, 1.1), range(r, 1.2, 2.4),
+      x + range(r, -hw * 0.6, hw * 0.6), SIDEWALK_H + 0.5, z + range(r, -hd * 0.6, hd * 0.6),
+      { color: '#8b8f96', rotY: r() * 3 });
   }
 }
 
@@ -300,6 +381,9 @@ export async function buildCity(engine, physics, textures, report = () => {}, yi
   for (let i = 0; i < GRID; i++) {
     for (let j = 0; j < GRID; j++) {
       const [cx, cz] = cellCenter(i, j);
+      // The airfield paves its own apron across the whole j = 0 row, so no
+      // sidewalk, kerb, marking, lamp, tree or filler building goes there.
+      if (inAirfield(cx, cz)) continue;
       B.box('sidewalk', BLOCK, SIDEWALK_H, BLOCK, cx, SIDEWALK_H / 2, cz, { tile: true, uPer: 3.4, vPer: 3.4, color: '#c8ccd2' });
       physics.staticBox(cx, SIDEWALK_H / 2, cz, BLOCK / 2, SIDEWALK_H / 2, BLOCK / 2, { kind: 'ground' });
       // kerb lip
@@ -341,6 +425,7 @@ export async function buildCity(engine, physics, textures, report = () => {}, yi
     // Solid edge lines, cut into segments so each lands in its own tile.
     for (let s = 0; s < EDGE_SEGS; s++) {
       const c = -WORLD_EDGE + SEG_LEN * (s + 0.5);
+      if (inAirfield(L, c) || inAirfield(c, L)) continue;
       B.quad('markings', 0.22, SEG_LEN, L - ROAD_HALF + 0.7, 0.03, c, { color: '#d9d4c4' });
       B.quad('markings', 0.22, SEG_LEN, L + ROAD_HALF - 0.7, 0.03, c, { color: '#d9d4c4' });
       B.quad('markings', SEG_LEN, 0.22, c, 0.031, L - ROAD_HALF + 0.7, { color: '#d9d4c4' });
@@ -350,8 +435,8 @@ export async function buildCity(engine, physics, textures, report = () => {}, yi
     // dashed centre lines, skipped through junctions
     for (let t = -WORLD_EDGE + 3; t < WORLD_EDGE; t += 7) {
       if (!nearAnyLine(t)) {
-        B.quad('markings', 0.26, 3.6, L, 0.032, t, { color: '#e8dfbe' });
-        B.quad('markings', 3.6, 0.26, t, 0.033, L, { color: '#e8dfbe' });
+        if (!inAirfield(L, t)) B.quad('markings', 0.26, 3.6, L, 0.032, t, { color: '#e8dfbe' });
+        if (!inAirfield(t, L)) B.quad('markings', 3.6, 0.26, t, 0.033, L, { color: '#e8dfbe' });
       }
     }
   }
@@ -360,6 +445,7 @@ export async function buildCity(engine, physics, textures, report = () => {}, yi
   for (const LX of ROAD_LINES) {
     for (const LZ of ROAD_LINES) {
       if (Math.abs(LX) > HALF || Math.abs(LZ) > HALF) continue;
+      if (inAirfield(LX, LZ)) continue;
       for (const s of [-1, 1]) {
         for (let k = 0; k < 6; k++) {
           const o = -6.2 + k * 2.5;
@@ -379,8 +465,9 @@ export async function buildCity(engine, physics, textures, report = () => {}, yi
     for (let j = 0; j < GRID; j++) {
       if (isDistrictCell(i, j)) continue;
       const [cx, cz] = cellCenter(i, j);
+      if (inAirfield(cx, cz)) continue;
       const downtown = clamp(1 - Math.hypot(i - 3, j - 3) / maxD, 0, 1);
-      fillerBlock(B, r, cx, cz, downtown * downtown);
+      fillerBlock(B, r, cx, cz, downtown * downtown, zoneFor(i, j, r));
     }
     report(0.34 + (i / GRID) * 0.3);
     await yieldFrame();
@@ -429,8 +516,8 @@ export async function buildCity(engine, physics, textures, report = () => {}, yi
   for (const L of ROAD_LINES) {
     for (let t = -HALF + 12; t <= HALF - 12; t += LAMP_SPACING) {
       if (!onPavement(t)) continue;
-      lampPositions.push([L + ROAD_HALF + 1.5, t, Math.PI]);        // arm → −X
-      lampPositions.push([t, L - ROAD_HALF - 1.5, -Math.PI / 2]);   // arm → +Z
+      if (!inAirfield(L + ROAD_HALF + 1.5, t)) lampPositions.push([L + ROAD_HALF + 1.5, t, Math.PI]);
+      if (!inAirfield(t, L - ROAD_HALF - 1.5)) lampPositions.push([t, L - ROAD_HALF - 1.5, -Math.PI / 2]);
     }
   }
 
@@ -493,8 +580,8 @@ export async function buildCity(engine, physics, textures, report = () => {}, yi
   for (const L of ROAD_LINES) {
     for (let t = -HALF + 22; t <= HALF - 22; t += 21) {
       if (!onPavement(t) || Math.abs(t) < 30) continue;
-      treeSpots.push([L - TREE_INSET, t]);
-      treeSpots.push([t, L + TREE_INSET]);
+      if (!inAirfield(L - TREE_INSET, t)) treeSpots.push([L - TREE_INSET, t]);
+      if (!inAirfield(t, L + TREE_INSET)) treeSpots.push([t, L + TREE_INSET]);
     }
   }
   // Promenade trees. This used to be a *circle* of radius HALF + 12 laid over a
@@ -504,9 +591,9 @@ export async function buildCity(engine, physics, textures, report = () => {}, yi
   const PROM = HALF + 12;
   for (let t = -HALF + 10; t <= HALF - 10; t += 21) {
     if (Math.abs(t) > 7) treeSpots.push([t, PROM]);      // north — bridge is at x ≈ 0
-    treeSpots.push([t, -PROM]);
-    treeSpots.push([PROM, t]);
-    treeSpots.push([-PROM, t]);
+    if (!inAirfield(t, -PROM)) treeSpots.push([t, -PROM]);
+    if (!inAirfield(PROM, t)) treeSpots.push([PROM, t]);
+    if (!inAirfield(-PROM, t)) treeSpots.push([-PROM, t]);
   }
 
   // Split the spots between species, then one InstancedMesh per species.

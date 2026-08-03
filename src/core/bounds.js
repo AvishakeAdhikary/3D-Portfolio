@@ -1,5 +1,6 @@
 import { CELL, GRID, WORLD_EDGE } from '../data/districts.js';
 import { BRIDGE_X, BRIDGE_HALF_W } from '../world/islands.js';
+import { DOCK_X, DOCK_HALF_W, DOCK_Z0, DOCK_Z1 } from '../world/airfield.js';
 import { clamp } from './math.js';
 
 /**
@@ -27,22 +28,38 @@ const ISLAND_RADIUS = 46;
 const BRIDGE_Z0 = 218;                 // promenade end of the up-ramp
 const BRIDGE_Z1 = ISLAND_Z - ISLAND_RADIUS + 14;
 
-const MARGIN = 6;                      // slack outside the wall before we act
+/**
+ * How far past the sea wall each kind of thing is allowed to be.
+ *
+ * They are not the same, because "out of bounds" means different things: a
+ * pedestrian or a car past the wall has glitched through it, but a boat belongs
+ * on the water and an aircraft belongs over it. Giving the boat the pedestrian
+ * envelope meant its own berth at the dock was illegal, so it was being
+ * recovered on every single physics step.
+ */
+export const ENVELOPE = {
+  land: 6,        // player, car — the wall is right there
+  sea: 130,       // boat — the harbour, the island approaches, open water
+  air: 260,       // aircraft — room for a circuit out over the sea
+};
 
 /**
- * True when (x, y, z) is somewhere nothing should be. Deliberately generous:
- * a false positive teleports a player who was having fun, which is worse than
- * letting them stand on the promenade lip for a moment.
+ * True when (x, y, z) is somewhere the given kind of thing should not be.
+ * Deliberately generous: a false positive teleports someone who was having fun,
+ * which is worse than letting them stand on the promenade lip for a moment.
  */
-export function outOfBounds(x, y, z) {
+export function outOfBounds(x, y, z, kind = 'land') {
   if (y < FLOOR_Y || y > CEILING_Y) return true;
 
-  const onIsland = Math.hypot(x, z - ISLAND_Z) < ISLAND_RADIUS + MARGIN;
-  const onBridge = Math.abs(x - BRIDGE_X) < BRIDGE_HALF_W + MARGIN
+  const margin = ENVELOPE[kind] ?? ENVELOPE.land;
+  const onIsland = Math.hypot(x, z - ISLAND_Z) < ISLAND_RADIUS + margin;
+  const onBridge = Math.abs(x - BRIDGE_X) < BRIDGE_HALF_W + margin
     && z > BRIDGE_Z0 && z < BRIDGE_Z1;
-  if (onIsland || onBridge) return false;
+  const onPier = Math.abs(x - DOCK_X) < DOCK_HALF_W + margin
+    && z > DOCK_Z0 && z < DOCK_Z1;
+  if (onIsland || onBridge || onPier) return false;
 
-  const lim = WORLD_EDGE + MARGIN;
+  const lim = WORLD_EDGE + margin;
   return Math.abs(x) > lim || Math.abs(z) > lim;
 }
 
