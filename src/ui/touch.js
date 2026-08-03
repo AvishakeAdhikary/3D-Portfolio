@@ -54,7 +54,7 @@ export function createTouchControls(input) {
 
   // Action buttons fire game actions, not key codes, so rebinding never
   // desynchronises the touch UI.
-  const ACTION = { interact: 'interact', enter: 'enterCar', jump: 'jump', sprint: 'sprint', call: 'callCar' };
+  const ACTION = { interact: 'interact', enter: 'enterCar', jump: 'jump', sprint: 'sprint', call: 'callCar', menu: 'pause' };
   root.querySelectorAll('[data-touch]').forEach((btn) => {
     const action = ACTION[btn.dataset.touch];
     btn.addEventListener('pointerdown', (e) => {

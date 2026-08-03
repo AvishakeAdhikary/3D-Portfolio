@@ -20,9 +20,20 @@ export function createPhysics(RAPIER) {
     return collider;
   }
 
-  function staticBox(x, y, z, hx, hy, hz, data = { kind: 'world' }, rotY = 0) {
+  const _boxQ = new THREE.Quaternion();
+  const _boxE = new THREE.Euler();
+
+  /** `rotX` tilts the box (a ramp, say) — kept separate from `rotY` since almost
+   *  every caller only ever needs the yaw and building a quaternion is wasted work. */
+  function staticBox(x, y, z, hx, hy, hz, data = { kind: 'world' }, rotY = 0, rotX = 0) {
     const bd = RAPIER.RigidBodyDesc.fixed().setTranslation(x, y, z);
-    if (rotY) bd.setRotation(quatY(rotY));
+    if (rotX) {
+      _boxE.set(rotX, rotY, 0, 'YXZ');
+      _boxQ.setFromEuler(_boxE);
+      bd.setRotation({ x: _boxQ.x, y: _boxQ.y, z: _boxQ.z, w: _boxQ.w });
+    } else if (rotY) {
+      bd.setRotation(quatY(rotY));
+    }
     const body = world.createRigidBody(bd);
     const cd = RAPIER.ColliderDesc.cuboid(hx, hy, hz).setFriction(0.95).setRestitution(0.02);
     tag(world.createCollider(cd, body), data);
@@ -52,7 +63,8 @@ export function createPhysics(RAPIER) {
     const bd = RAPIER.RigidBodyDesc.dynamic()
       .setTranslation(p.x, p.y, p.z)
       .setLinearDamping(opts.linearDamping ?? 0.28)
-      .setAngularDamping(opts.angularDamping ?? 0.35);
+      .setAngularDamping(opts.angularDamping ?? 0.35)
+      .setCcdEnabled(!!opts.ccd);
     const body = world.createRigidBody(bd);
     const cd = RAPIER.ColliderDesc.ball(radius)
       .setDensity(opts.density ?? 0.09)
@@ -68,7 +80,8 @@ export function createPhysics(RAPIER) {
     const bd = RAPIER.RigidBodyDesc.dynamic()
       .setTranslation(p.x, p.y, p.z)
       .setLinearDamping(opts.linearDamping ?? 0.2)
-      .setAngularDamping(opts.angularDamping ?? 0.6);
+      .setAngularDamping(opts.angularDamping ?? 0.6)
+      .setCcdEnabled(!!opts.ccd);
     const body = world.createRigidBody(bd);
     const cd = RAPIER.ColliderDesc.cylinder(halfHeight, radius)
       .setDensity(opts.density ?? 0.3)

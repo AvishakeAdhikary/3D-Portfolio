@@ -24,6 +24,7 @@ export const ACTIONS = [
   { id: 'skills',    label: 'Skill wheel (hold)', group: 'Interface', defaults: ['Tab'] },
   { id: 'map',       label: 'City map',           group: 'Interface', defaults: ['KeyM'] },
   { id: 'phone',     label: 'Phone',              group: 'Interface', defaults: ['KeyP'] },
+  { id: 'backpack',  label: 'Backpack',           group: 'Interface', defaults: ['KeyB'] },
   { id: 'photo',     label: 'Photo mode',         group: 'Interface', defaults: ['KeyC'] },
   { id: 'pause',     label: 'Pause',              group: 'Interface', defaults: ['Escape'] },
 ];

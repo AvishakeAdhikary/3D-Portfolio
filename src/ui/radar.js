@@ -159,6 +159,33 @@ export function createRadar() {
       }
     }
 
+    // waypoint set from the map — always visible, clamped to the rim like the car
+    if (opts.waypoint) {
+      const wp = opts.waypoint;
+      toScreen(wp.x, wp.z, p);
+      const edge = Math.hypot(p[0] - C, p[1] - C);
+      let [bx, by] = p;
+      if (edge > C - 10) {
+        const k = (C - 10) / edge;
+        bx = C + (p[0] - C) * k;
+        by = C + (p[1] - C) * k;
+      }
+      ctx.save();
+      ctx.translate(bx, by);
+      const pulse = 1 + Math.sin(performance.now() * 0.006) * 0.12;
+      ctx.beginPath();
+      ctx.arc(0, 0, 7 * pulse, 0, Math.PI * 2);
+      ctx.strokeStyle = wp.color || '#f5c518';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, -4); ctx.lineTo(4, 3); ctx.lineTo(-4, 3);
+      ctx.closePath();
+      ctx.fillStyle = wp.color || '#f5c518';
+      ctx.fill();
+      ctx.restore();
+    }
+
     // player arrow, always dead centre
     ctx.save();
     ctx.translate(C, C);

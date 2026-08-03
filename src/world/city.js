@@ -350,14 +350,20 @@ export async function buildCity(engine, physics, textures, report = () => {}, yi
   report(0.76);
 
   /* traffic lights at the four plaza junctions --------------------------- */
+  // The junction itself (road centre-lines cross at ±31) is carriageway — a
+  // pole planted there stands in the middle of the driving lane. Pull each
+  // one back onto the plaza-side kerb (same ROAD_HALF + margin the lamps use)
+  // so it stands on the corner instead of in the road.
+  const TL_CORNER = 31 - ROAD_HALF - 1.5;
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    const x = sx * 31, z = sz * 31;
+    const x = sx * TL_CORNER, z = sz * TL_CORNER;
     B.cylinder('metal', 0.16, 0.22, 6.4, 8, x, 3.2, z, { color: '#39414a' });
     B.cylinder('metal', 0.12, 0.12, 3.2, 6, x + sx * 1.6, 6.2, z, { rotZ: Math.PI / 2, color: '#39414a' });
     B.box('metal', 0.5, 1.5, 0.5, x + sx * 3.1, 5.7, z, { color: '#242a31' });
     B.sphere('neon', 0.17, 6, 5, x + sx * 3.1, 6.2, z + 0.28, { color: '#e74c3c' });
     B.sphere('neon', 0.17, 6, 5, x + sx * 3.1, 5.7, z + 0.28, { color: '#4d3a10' });
     B.sphere('neon', 0.17, 6, 5, x + sx * 3.1, 5.2, z + 0.28, { color: '#123a1c' });
+    physics.staticBox(x, 3.2, z, 0.3, 3.2, 0.3, { kind: 'signpost' });
   }
 
   const meshes = B.finalize(root);

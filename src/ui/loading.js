@@ -15,6 +15,7 @@ export function createLoader() {
   const tipEl = $('load-tip');
   const startBtn = $('start-btn');
   const startHint = $('start-hint');
+  const startDisclaimer = $('start-disclaimer');
 
   let shown = 0;
   let target = 0;
@@ -70,6 +71,7 @@ export function createLoader() {
       return new Promise((resolve) => {
         startBtn.hidden = false;
         startHint.hidden = false;
+        startDisclaimer.hidden = false;
         const go = () => {
           startBtn.removeEventListener('click', go);
           window.removeEventListener('keydown', onKey);

@@ -56,7 +56,12 @@
     <button id="start-btn" class="start-btn" hidden>
       <span class="start-key">▶</span> Enter the city
     </button>
-    <p id="start-hint" class="start-hint" hidden>Best with headphones. Click to grab the mouse, <b>Esc</b> to release.</p>
+    <p id="start-hint" class="start-hint" hidden>🎧 Best with headphones on. Click to grab the mouse, <b>Esc</b> to release.</p>
+    <p id="start-disclaimer" class="start-disclaimer" hidden>
+      This is a simulation built to show off a CV — every car, pedestrian and collision is a
+      procedurally generated toy, not a real place, person or event, and nothing here is meant to
+      depict or endorse harming anybody or anything.
+    </p>
   </div>
 </div>
 
@@ -70,6 +75,12 @@
       <span id="obj-text">Explore the city</span>
     </div>
     <div id="obj-progress" class="obj-progress"><i style="width:0%"></i></div>
+    <div id="waypoint-chip" class="waypoint-chip" hidden>
+      <span class="wp-arrow" id="wp-arrow">➤</span>
+      <span id="wp-label">District</span>
+      <span id="wp-dist">0 m</span>
+      <button id="wp-clear" type="button" aria-label="Clear waypoint">✕</button>
+    </div>
   </div>
 
   <!-- stats -->
@@ -160,11 +171,34 @@
   <div class="wheel-list" id="wheel-list"></div>
 </div>
 
+<!-- ══════════════════════════════ BACKPACK ══════════════════════════════ -->
+<div id="backpack" class="overlay" hidden>
+  <div class="pack-card">
+    <header><h2>Backpack</h2><p>Everything collected this run, and a couple of looks to wear while collecting the rest.</p></header>
+    <div class="pack-body">
+      <section>
+        <h3>Collected <span id="pack-total" class="pack-total"></span></h3>
+        <div class="pack-grid" id="pack-grid"></div>
+      </section>
+      <section>
+        <h3>Skin</h3>
+        <div class="pack-skins" id="pack-skins"></div>
+      </section>
+    </div>
+    <footer><button class="btn" data-close>Close <kbd>B</kbd></button></footer>
+  </div>
+</div>
+
 <!-- ══════════════════════════════ MAP ══════════════════════════════ -->
 <div id="map" class="overlay" hidden>
   <div class="map-card">
-    <header><h2>City Map</h2><p>Every district is a real entry from the CV. Fast-travel by clicking a marker.</p></header>
+    <header><h2>City Map</h2><p>Click a district, then choose to teleport there or set it as a waypoint and drive yourself.</p></header>
     <div class="map-stage"><canvas id="map-canvas" width="900" height="900"></canvas></div>
+    <div id="map-selection" class="map-selection" hidden>
+      <span id="map-sel-name">District</span>
+      <button class="btn sm" data-map-act="waypoint">Set waypoint</button>
+      <button class="btn sm gold" data-map-act="teleport">Teleport</button>
+    </div>
     <footer><div id="map-legend" class="map-legend"></div><button class="btn" data-close>Close <kbd>M</kbd></button></footer>
   </div>
 </div>
@@ -177,8 +211,10 @@
       <button class="btn wide" data-act="resume">Resume</button>
       <button class="btn wide" data-act="controls">Controls &amp; keybinds</button>
       <button class="btn wide" data-act="map">City Map</button>
+      <button class="btn wide" data-act="backpack">Backpack &amp; Skins</button>
       <button class="btn wide" data-act="phone">Contact</button>
       <button class="btn wide" data-act="callcar">Call the car</button>
+      <button class="btn wide" data-act="flipcar">Flip the car over</button>
       <button class="btn wide" data-act="respawn">Respawn at Plaza</button>
     </nav>
     <div class="pause-settings">
@@ -205,6 +241,31 @@
         </select>
       </label>
       <label data-tod="fixed">Time of day <input id="set-tod" type="range" min="0" max="1" step="0.005" value="0.645" /></label>
+      <label>Weather
+        <select id="set-weathermode">
+          <option value="seasonal">Match Kolkata's season</option>
+          <option value="cycle">Cycle through everything</option>
+          <option value="manual">Set manually</option>
+        </select>
+      </label>
+      <label data-weather="seasonal,cycle">Weather changes every
+        <select id="set-weatherspeed">
+          <option value="600">10 min</option>
+          <option value="1200">20 min</option>
+          <option value="2200">37 min</option>
+          <option value="3600">1 hour</option>
+          <option value="6000">100 min</option>
+        </select>
+      </label>
+      <label data-weather="manual">Sky
+        <select id="set-weatherkind">
+          <option value="clear">Clear</option>
+          <option value="cloudy">Cloudy</option>
+          <option value="mist">Misty</option>
+          <option value="rain">Rain</option>
+          <option value="storm">Storm</option>
+        </select>
+      </label>
     </div>
     <p class="pause-credit">three.js renderer · Rapier physics · every mesh, texture and sound generated in-browser.</p>
   </div>
@@ -230,6 +291,7 @@
 
 <!-- ══════════════════════════════ TOUCH CONTROLS ══════════════════════════════ -->
 <div id="touch" class="touch" hidden>
+  <button class="tbtn menu" data-touch="menu" aria-label="Menu">☰</button>
   <div id="stick" class="stick"><div id="stick-knob"></div></div>
   <div class="touch-btns">
     <button class="tbtn" data-touch="interact" aria-label="Interact">E</button>
@@ -256,6 +318,14 @@
     <a href="https://www.linkedin.com/in/avishakeadhikary" target="_blank" rel="noopener">LinkedIn</a> ·
     <a href="https://github.com/AvishakeAdhikary" target="_blank" rel="noopener">GitHub</a>
   </p>
+</div>
+
+<div id="rotate-device" class="screen rotate-gate" hidden>
+  <div class="rotate-card">
+    <div class="rotate-icon" aria-hidden="true">📱</div>
+    <h1>Turn your device sideways</h1>
+    <p>This city drives best in landscape. Rotate your phone or tablet to keep going — everything pauses until you do.</p>
+  </div>
 </div>
 
 <script type="module" src="./src/boot.js"></script>

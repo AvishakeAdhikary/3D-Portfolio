@@ -5,15 +5,19 @@ import { createPhysics } from './core/physics.js';
 import { createInput } from './core/input.js';
 import { createAudio } from './core/audio.js';
 import { createKeybinds } from './core/keybinds.js';
-import { clamp } from './core/math.js';
+import { clamp, angleDelta } from './core/math.js';
 
 import { createTextures } from './world/textures.js';
 import { createSky } from './world/sky.js';
+import { createWeather } from './world/weather.js';
 import { buildCity } from './world/city.js';
 import { createProps } from './world/props.js';
 import { createMarkers, INTERACT_RADIUS } from './world/markers.js';
 import { createTraffic } from './world/traffic.js';
 import { createCrowd } from './world/crowd.js';
+import { createSkyTraffic } from './world/sky-traffic.js';
+import { createIslands } from './world/islands.js';
+import { createTrain } from './world/train.js';
 import { fetchRepos, createRepoShards, reposDossierSection } from './world/repos.js';
 
 import { createPlayer } from './actors/player.js';
@@ -26,7 +30,9 @@ import { createDossier } from './ui/dossier.js';
 import { createPhone } from './ui/phone.js';
 import { createSkillWheel } from './ui/wheel.js';
 import { createMap } from './ui/map.js';
+import { createBackpack } from './ui/backpack.js';
 import { createTouchControls, isTouchDevice } from './ui/touch.js';
+import { isOrientationBlocked, onOrientationChange } from './ui/orientation.js';
 import { createKeybindUI, renderCheatSheet } from './ui/keybind-ui.js';
 
 import { districts, districtById, PICKUP_TOTALS, SPAWN, CAR_SPAWN, WORLD_EDGE } from './data/districts.js';
@@ -59,6 +65,11 @@ export async function start({ RAPIER, loader }) {
   sky.setTime(settings.timeOfDay);
   sky.setMode(settings.todMode);
 
+  const weather = createWeather(engine, sky, textures, audio, engine.quality);
+  weather.setCycleSeconds(settings.weatherCycleSeconds);
+  weather.setMode(settings.weatherMode === 'manual' ? 'off' : settings.weatherMode);
+  if (settings.weatherMode === 'manual') weather.setKind(settings.weatherKind);
+
   // Kick the GitHub request off now so it overlaps the city build.
   const repoRequest = fetchRepos();
 
@@ -70,7 +81,10 @@ export async function start({ RAPIER, loader }) {
   const props = createProps(engine, physics, textures, engine.quality);
   const markers = createMarkers(engine, textures);
   const traffic = createTraffic(engine, physics, engine.quality);
-  const crowd = createCrowd(engine, engine.quality);
+  const crowd = createCrowd(engine, physics, engine.quality);
+  const skyTraffic = createSkyTraffic(engine, engine.quality);
+  const islands = createIslands(engine, physics);
+  const train = createTrain(engine, physics, engine.quality);
 
   loader.set(0.90, 'Spawning actors');
   await nextFrame();
@@ -105,7 +119,11 @@ export async function start({ RAPIER, loader }) {
     celebrated: false,
     started: false,
     summonState: 'idle',      // idle | driving | arrived
+    taken: [],                // { icon, title, sub, kind } — for the backpack screen
+    skin: settings.skin,      // character palette index
+    waypoint: null,           // { x, z, name, color } set from the map, or null
   };
+  if (settings.skin) player.character.setPalette(settings.skin);
 
   /* ── UI ───────────────────────────────────────────────────────────────── */
 
@@ -117,9 +135,18 @@ export async function start({ RAPIER, loader }) {
     onCallCar: () => callCar(),
   });
   const wheel = createSkillWheel(audio);
-  const map = createMap(fastTravel, () => closeOverlay());
+  const map = createMap({ onTeleport: fastTravel, onWaypoint: setWaypoint }, () => closeOverlay());
+  const backpack = createBackpack(() => closeOverlay(), onSkinChange);
   const touch = isTouchDevice() ? createTouchControls(input) : null;
   const keysUI = createKeybindUI(keybinds, input, audio, onBindsChanged, () => closeOverlay());
+
+  function onSkinChange(i) {
+    game.skin = i;
+    player.character.setPalette(i);
+    settings.skin = i;
+    saveSettings();
+    audio.ui();
+  }
 
   function onBindsChanged() {
     renderCheatSheet(keybinds);
@@ -136,8 +163,14 @@ export async function start({ RAPIER, loader }) {
     if (act === 'resume') closeOverlay();
     else if (act === 'controls') { closeOverlay(true); openOverlay('keybinds'); }
     else if (act === 'map') { closeOverlay(true); openOverlay('map'); }
+    else if (act === 'backpack') { closeOverlay(true); openOverlay('backpack'); }
     else if (act === 'phone') { closeOverlay(true); openOverlay('phone'); }
     else if (act === 'callcar') { closeOverlay(); callCar(); }
+    else if (act === 'flipcar') {
+      closeOverlay();
+      if (game.mode === 'car' && vehicle.rightIfStuck()) hud.toast({ icon: '↻', title: 'Car righted' });
+      else if (game.mode !== 'car') hud.toast({ icon: '↻', title: 'Get in the car first', tone: 'pink' });
+    }
     else if (act === 'respawn') { closeOverlay(); respawnAtPlaza(); }
   });
 
@@ -158,6 +191,7 @@ export async function start({ RAPIER, loader }) {
     hud.hidePrompt();
 
     if (name === 'map') map.show(activePosition(), markers.items);
+    if (name === 'backpack') backpack.show(game);
     if (name === 'phone') phone.open();
     if (name === 'wheel') wheel.open();
     if (name === 'pause') pauseEl.hidden = false;
@@ -176,6 +210,7 @@ export async function start({ RAPIER, loader }) {
     game.overlay = null;
     if (was === 'dossier') dossier.close();
     if (was === 'map') map.hide();
+    if (was === 'backpack') backpack.hide();
     if (was === 'phone') phone.close();
     if (was === 'wheel') wheel.close();
     if (was === 'pause') pauseEl.hidden = true;
@@ -203,6 +238,10 @@ export async function start({ RAPIER, loader }) {
   engine.canvas.addEventListener('click', () => {
     if (game.started && !game.overlay && !input.state.locked && !touch) input.requestLock();
   });
+
+  // frame() already stops the simulation outright while portrait-blocked;
+  // this just keeps the ambience bed from droning on behind the rotate card.
+  onOrientationChange((blocked) => audio.duck(blocked));
 
   /* ── scoring ──────────────────────────────────────────────────────────── */
 
@@ -235,6 +274,7 @@ export async function start({ RAPIER, loader }) {
     addXp(SCORE.pickup);
     audio.pickup();
     const label = { cert: 'Certificate', pub: 'Publication', proj: 'Project' }[item.data.kind];
+    game.taken.push({ icon: item.data.icon, title: item.data.title, sub: `${label} · ${item.data.sub}`, kind: item.data.kind });
     hud.toast({
       icon: item.data.icon, title: item.data.title, tone: 'green',
       sub: `${label} · ${item.data.sub} · +${SCORE.pickup} XP`,
@@ -252,6 +292,7 @@ export async function start({ RAPIER, loader }) {
     const r = item.repo;
     const bits = [r.language, r.stars ? `★ ${r.stars}` : '', r.archived ? 'archived' : '']
       .filter(Boolean).join(' · ');
+    game.taken.push({ icon: '⑂', title: r.name, sub: bits || 'GitHub repo', kind: 'repo' });
     hud.toast({
       icon: '⑂', tone: 'pink',
       title: r.name,
@@ -434,12 +475,30 @@ export async function start({ RAPIER, loader }) {
     player.respawn(tx, tz, 1.6);
     player.yaw = Math.atan2(dx / len, dz / len);
     camera.snapBehind(player.yaw);
+    if (game.waypoint?.name === district.name) clearWaypoint(true);
     hud.toast({
       icon: district.icon, title: `Travelled to ${district.name}`, tone: 'gold',
       sub: `Press ${keybinds.label('callCar')} to have the car brought over.`,
     });
     audio.ui();
   }
+
+  const WAYPOINT_ARRIVE = 10;
+
+  function setWaypoint(district) {
+    closeOverlay();
+    game.waypoint = { x: district.marker[0], z: district.marker[1], name: district.name, color: district.color };
+    hud.toast({ icon: district.icon, title: `Waypoint set — ${district.name}`, tone: 'gold', sub: 'Follow the arrow on the radar and HUD.' });
+    audio.ui();
+  }
+
+  function clearWaypoint(silent) {
+    if (!game.waypoint) return;
+    game.waypoint = null;
+    hud.hideWaypoint();
+    if (!silent) audio.uiBack();
+  }
+  hud.onClearWaypoint(() => clearWaypoint());
 
   /* ── input handling ───────────────────────────────────────────────────── */
 
@@ -480,6 +539,12 @@ export async function start({ RAPIER, loader }) {
     if (input.pressed('map')) {
       if (game.overlay === 'map') { audio.uiBack(); closeOverlay(); }
       else if (!game.overlay) { audio.ui(); openOverlay('map'); }
+      return;
+    }
+
+    if (input.pressed('backpack')) {
+      if (game.overlay === 'backpack') { audio.uiBack(); closeOverlay(); }
+      else if (!game.overlay) { audio.ui(); openOverlay('backpack'); }
       return;
     }
 
@@ -611,6 +676,7 @@ export async function start({ RAPIER, loader }) {
 
   function frame(now) {
     requestAnimationFrame(frame);
+    if (isOrientationBlocked()) { last = now; return; }
     const dt = Math.min(0.05, (now - last) / 1000) || 0;
     last = now;
     elapsed += dt;
@@ -624,12 +690,18 @@ export async function start({ RAPIER, loader }) {
     if (game.photo) {
       camera.updatePhoto(dt, input);
       sky.update(dt, engine.camera.position);
+      weather.update(dt, engine.camera.position);
       const n = sky.night;
       city.setNight(n);
       city.update(dt, elapsed, engine.camera.position);
       markers.update(dt, elapsed, engine.camera);
       shards.update(dt, elapsed);
       crowd.update(dt, engine.camera.position);
+      skyTraffic.setNight(n);
+      skyTraffic.update(dt, engine.camera.position);
+      islands.update(dt, elapsed);
+      train.setNight(n);
+      train.update(dt);
       engine.focusShadow(engine.camera.position.x, engine.camera.position.z);
       engine.render();
       input.endFrame();
@@ -639,9 +711,21 @@ export async function start({ RAPIER, loader }) {
     if (playing) camera.applyLook(input.state.look);
 
     /* ---- simulation ---- */
+    const rawMoveX = playing ? input.state.move.x : 0;
+    const rawMoveY = playing ? input.state.move.y : 0;
+    // The chase camera keeps facing the way the car is driving (camera.autoAlign,
+    // main.js below) only while moving forward, so "screen right" lines up with
+    // the car's own right while driving forward but stays fixed to wherever the
+    // nose last pointed while reversing. The vehicle's own steering physics (and
+    // the summon autopilot, which never goes through this cmd) do not know about
+    // any of that — they just turn the nose toward +moveX in world terms. Mirror
+    // the player's left/right input while driving forward so it matches the
+    // continuously-realigned camera; leave reverse alone, since the frozen
+    // camera already happens to agree with the unmirrored input there.
+    const drivingForward = game.mode === 'car' && rawMoveY >= -0.05;
     const cmd = {
-      moveX: playing ? input.state.move.x : 0,
-      moveY: playing ? input.state.move.y : 0,
+      moveX: drivingForward ? -rawMoveX : rawMoveX,
+      moveY: rawMoveY,
       sprint: playing && input.state.sprint,
       camYaw: camera.yaw,
       handbrake: playing && input.act('jump'),
@@ -687,6 +771,7 @@ export async function start({ RAPIER, loader }) {
 
     /* ---- world ---- */
     sky.update(dt, engine.camera.position);
+    weather.update(dt, engine.camera.position);
     const night = sky.night;
     city.setNight(night);
     city.update(dt, elapsed, engine.camera.position);
@@ -699,6 +784,11 @@ export async function start({ RAPIER, loader }) {
     traffic.update(dt, focus);
     crowd.setNight(night);
     crowd.update(dt, focus);
+    skyTraffic.setNight(night);
+    skyTraffic.update(dt, focus);
+    islands.update(dt, elapsed);
+    train.setNight(night);
+    train.update(dt);
     engine.focusShadow(focus.x, focus.z);
 
     /* ---- interactions ---- */
@@ -712,12 +802,27 @@ export async function start({ RAPIER, loader }) {
     /* ---- hud ---- */
     hud.setClock(sky.clockString());
     phone.setTime(sky.clockString());
+
+    if (game.waypoint) {
+      const wp = game.waypoint;
+      const dx = wp.x - focus.x, dz = wp.z - focus.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < WAYPOINT_ARRIVE) {
+        hud.toast({ icon: '★', title: `Arrived — ${wp.name}`, tone: 'green' });
+        clearWaypoint(true);
+      } else {
+        const facing = driving ? vehicle.heading() : player.yaw;
+        hud.setWaypoint(wp.name, dist, angleDelta(facing, Math.atan2(dx, dz)));
+      }
+    }
+
     radar.update(dt, focus, camera.yaw, {
       pickups: markers.items,
       shards: shards.blips(),
       driving,
       car: driving ? null : vehicle.position,
       carInbound: game.summonState === 'driving',
+      waypoint: game.waypoint,
     });
 
     cheatFade += dt;
@@ -734,6 +839,8 @@ export async function start({ RAPIER, loader }) {
     const base = {
       quality: guessQuality(), audio: true, invertY: false, sensitivity: 1,
       timeOfDay: 0.645, todMode: 'cycle', cycleSeconds: 900,
+      weatherMode: 'seasonal', weatherCycleSeconds: 2200, weatherKind: 'clear',
+      skin: 0,
     };
     try {
       return { ...base, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') };
@@ -760,6 +867,9 @@ export async function start({ RAPIER, loader }) {
     const mode = document.getElementById('set-todmode');
     const speed = document.getElementById('set-todspeed');
     const tod = document.getElementById('set-tod');
+    const wMode = document.getElementById('set-weathermode');
+    const wSpeed = document.getElementById('set-weatherspeed');
+    const wKind = document.getElementById('set-weatherkind');
 
     q.value = settings.quality;
     a.checked = settings.audio;
@@ -768,6 +878,9 @@ export async function start({ RAPIER, loader }) {
     mode.value = settings.todMode;
     speed.value = String(settings.cycleSeconds);
     tod.value = settings.timeOfDay;
+    wMode.value = settings.weatherMode;
+    wSpeed.value = String(settings.weatherCycleSeconds);
+    wKind.value = settings.weatherKind;
 
     /** Only show the row that the current day/night mode actually uses. */
     function syncTodRows() {
@@ -776,6 +889,14 @@ export async function start({ RAPIER, loader }) {
       }
     }
     syncTodRows();
+
+    /** Same idea for weather — a row can apply to more than one mode. */
+    function syncWeatherRows() {
+      for (const row of document.querySelectorAll('[data-weather]')) {
+        row.hidden = !row.dataset.weather.split(',').includes(settings.weatherMode);
+      }
+    }
+    syncWeatherRows();
 
     q.addEventListener('change', () => {
       settings.quality = q.value;
@@ -806,6 +927,24 @@ export async function start({ RAPIER, loader }) {
       sky.setMode('fixed');
       sky.setTime(+tod.value);
       syncTodRows();
+      saveSettings();
+    });
+
+    wMode.addEventListener('change', () => {
+      settings.weatherMode = wMode.value;
+      weather.setMode(wMode.value === 'manual' ? 'off' : wMode.value);
+      if (wMode.value === 'manual') weather.setKind(wKind.value);
+      syncWeatherRows();
+      saveSettings();
+    });
+    wSpeed.addEventListener('change', () => {
+      settings.weatherCycleSeconds = +wSpeed.value;
+      weather.setCycleSeconds(+wSpeed.value);
+      saveSettings();
+    });
+    wKind.addEventListener('change', () => {
+      settings.weatherKind = wKind.value;
+      weather.setKind(wKind.value);
       saveSettings();
     });
   }
@@ -858,7 +997,7 @@ export async function start({ RAPIER, loader }) {
   // Handy for tinkering in the console.
   window.__city = {
     engine, physics, player, vehicle, camera, city, markers, props, traffic, crowd,
-    shards, sky, game, districtById, keybinds, phone, steerCal, repoResult,
+    shards, sky, weather, skyTraffic, islands, train, game, districtById, keybinds, phone, steerCal, repoResult,
     callCar, hiddenRoadSpot,
   };
 }

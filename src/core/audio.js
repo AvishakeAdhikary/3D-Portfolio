@@ -16,6 +16,7 @@ export function createAudio() {
   let noiseBuf = null;
   let engine = null;
   let ambience = null;
+  let rain = null;
   let enabled = true;
   let started = false;
 
@@ -51,6 +52,7 @@ export function createAudio() {
     noiseBuf = makeNoise();
     buildAmbience();
     buildEngine();
+    buildRain();
   }
 
   /* ── city bed: low rumble + airy wind + a slow filter sweep ───────────── */
@@ -80,6 +82,27 @@ export function createAudio() {
     g.connect(master);
     src.start(); air.start(); lfo.start(); sub.start();
     ambience = { g };
+  }
+
+  /* ── rain: two filtered noise loops (hiss + a lower patter) ───────────── */
+  function buildRain() {
+    const g = ctx.createGain(); g.gain.value = 0;
+
+    const hiss = ctx.createBufferSource();
+    hiss.buffer = noiseBuf; hiss.loop = true; hiss.playbackRate.value = 1.15;
+    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 1900; hp.Q.value = 0.4;
+    const hg = ctx.createGain(); hg.gain.value = 0.5;
+    hiss.connect(hp).connect(hg).connect(g);
+
+    const patter = ctx.createBufferSource();
+    patter.buffer = noiseBuf; patter.loop = true; patter.playbackRate.value = 0.5;
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 650; bp.Q.value = 0.7;
+    const pg = ctx.createGain(); pg.gain.value = 0.6;
+    patter.connect(bp).connect(pg).connect(g);
+
+    g.connect(master);
+    hiss.start(); patter.start();
+    rain = { g };
   }
 
   /* ── car engine: detuned saws + intake noise, driven by rpm ───────────── */
@@ -183,6 +206,34 @@ export function createAudio() {
     carEnter() { noiseHit({ freq: 220, q: 2, dur: 0.14, vol: 0.2, type: 'lowpass' }); thump(90, 0.2, 0.18); },
     crash(v)   { noiseHit({ freq: 240, q: 0.7, dur: 0.22, vol: Math.min(0.3, 0.06 + v * 0.02), type: 'lowpass' }); thump(70, 0.24, Math.min(0.3, 0.08 + v * 0.02)); },
     skid()     { noiseHit({ freq: 1900, q: 3.2, dur: 0.16, vol: 0.07 }); },
+
+    /** `v` 0..1 — 0 is dry, 1 is a downpour. Smoothed so it never clicks. */
+    setRainLevel(v) {
+      if (rain && ctx) rain.g.gain.setTargetAtTime(v * 0.22, ctx.currentTime, 1.2);
+    },
+    /** Distant rumble for a lightning strike; `near` 0..1 brightens and speeds it. */
+    thunder(near = 0.3) {
+      if (!ctx || !enabled) return;
+      const t = ctx.currentTime;
+      const s = ctx.createBufferSource();
+      s.buffer = noiseBuf; s.playbackRate.value = 0.4;
+      const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 220 + near * 500; f.Q.value = 0.8;
+      const g = ctx.createGain();
+      const dur = 1.4 + Math.random() * 1.2;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.22 + near * 0.18, t + 0.05 + near * 0.1);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      s.connect(f).connect(g).connect(master);
+      s.start(t, Math.random() * 1.2); s.stop(t + dur + 0.05);
+
+      const sub = ctx.createOscillator(); sub.type = 'sine'; sub.frequency.value = 55 + near * 20;
+      const sg = ctx.createGain();
+      sg.gain.setValueAtTime(0.0001, t);
+      sg.gain.exponentialRampToValueAtTime(0.16 + near * 0.14, t + 0.08);
+      sg.gain.exponentialRampToValueAtTime(0.0001, t + dur * 0.8);
+      sub.connect(sg).connect(master);
+      sub.start(t); sub.stop(t + dur);
+    },
 
     /** `rpm` 0..1, `load` 0..1, `on` gates the whole engine bus. */
     engineState(on, rpm, load) {

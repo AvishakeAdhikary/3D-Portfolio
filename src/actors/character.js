@@ -235,13 +235,17 @@ export function createCharacter(paletteIndex = 0, scale = 1) {
     // legs
     legL.hip.rotation.x = s * amp - st.seated * (HALF_PI - 0.12) + st.airborne * 0.35;
     legR.hip.rotation.x = -s * amp - st.seated * (HALF_PI - 0.12) + st.airborne * 0.05;
-    legL.knee.rotation.x = -Math.max(0, -Math.sin(st.phase - 0.7)) * amp * 1.5 - st.seated * 1.42 - st.airborne * 0.7;
-    legR.knee.rotation.x = -Math.max(0, -Math.sin(st.phase + Math.PI - 0.7)) * amp * 1.5 - st.seated * 1.42 - st.airborne * 0.2;
+    // A knee only folds one way — backward, relative to the thigh — never the
+    // reverse. Hip rotation.x is positive-toward-that-same "backward" sense
+    // (see makeLeg), so a natural bend has to share its sign; this used to come
+    // out negative and hyperextend the shin forward through every stride.
+    legL.knee.rotation.x = Math.max(0, -Math.sin(st.phase - 0.7)) * amp * 1.5 + st.seated * 1.42 + st.airborne * 0.7;
+    legR.knee.rotation.x = Math.max(0, -Math.sin(st.phase + Math.PI - 0.7)) * amp * 1.5 + st.seated * 1.42 + st.airborne * 0.2;
     legL.hip.rotation.z = -st.seated * 0.16;
     legR.hip.rotation.z = st.seated * 0.16;
     // roll the foot through the step so it does not stay flat
-    legL.foot.rotation.x = clamp(-legL.hip.rotation.x * 0.45 - legL.knee.rotation.x * 0.3, -0.5, 0.5) * (1 - st.seated);
-    legR.foot.rotation.x = clamp(-legR.hip.rotation.x * 0.45 - legR.knee.rotation.x * 0.3, -0.5, 0.5) * (1 - st.seated);
+    legL.foot.rotation.x = clamp(-legL.hip.rotation.x * 0.45 + legL.knee.rotation.x * 0.3, -0.5, 0.5) * (1 - st.seated);
+    legR.foot.rotation.x = clamp(-legR.hip.rotation.x * 0.45 + legR.knee.rotation.x * 0.3, -0.5, 0.5) * (1 - st.seated);
 
     // arms — counter-swing, tucked while running, on the wheel while seated
     const drive = st.seated;
@@ -279,11 +283,21 @@ export function createCharacter(paletteIndex = 0, scale = 1) {
     Object.values(M).forEach((m) => m.dispose());
   }
 
+  let paletteIdx = paletteIndex % PALETTES.length;
+
+  /** Re-tint every part to a different palette without rebuilding any geometry. */
+  function setPalette(index) {
+    paletteIdx = ((index % PALETTES.length) + PALETTES.length) % PALETTES.length;
+    const p = PALETTES[paletteIdx];
+    for (const k in p) M[k].color.setHex(p[k]);
+  }
+
   return {
     root, hips, torso, head, armL, armR, legL, legR,
     materials: M, state: st,
     get idleName() { return IDLES[st.idle]; },
-    update, dispose,
+    get paletteIndex() { return paletteIdx; },
+    update, dispose, setPalette,
   };
 }
 

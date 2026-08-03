@@ -123,6 +123,6 @@ export function renderCheatSheet(keybinds) {
     `${k('sprint')} sprint · ${k('jump')} jump`,
     `${k('enterCar')} car · ${k('callCar')} call car · ${k('interact')} interact`,
     `${k('skills')} skills · ${k('map')} map · ${k('phone')} phone`,
-    `${k('photo')} photo · ${k('pause')} pause`,
+    `${k('backpack')} backpack · ${k('photo')} photo · ${k('pause')} pause`,
   ].map((line) => `<div>${line}</div>`).join('');
 }

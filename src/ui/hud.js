@@ -18,6 +18,11 @@ export function createHUD() {
   const speedoV = $('speedo-v');
   const speedoG = $('speedo-g');
   const cheats = $('cheats');
+  const wpChip = $('waypoint-chip');
+  const wpArrow = $('wp-arrow');
+  const wpLabel = $('wp-label');
+  const wpDist = $('wp-dist');
+  const wpClear = $('wp-clear');
 
   const counters = {
     dist: $('stat-dist'),
@@ -111,6 +116,16 @@ export function createHUD() {
     hideSpeedo() { speedo.hidden = true; },
 
     fadeCheats(faded) { cheats.classList.toggle('faded', faded); },
+
+    /** `bearing` is radians relative to the way the player/car is facing — 0 is straight ahead. */
+    setWaypoint(label, metres, bearing) {
+      wpChip.hidden = false;
+      if (wpLabel.textContent !== label) wpLabel.textContent = label;
+      wpDist.textContent = metres >= 1000 ? `${(metres / 1000).toFixed(1)} km` : `${Math.round(metres)} m`;
+      wpArrow.style.transform = `rotate(${bearing}rad)`;
+    },
+    hideWaypoint() { wpChip.hidden = true; },
+    onClearWaypoint(fn) { wpClear.addEventListener('click', fn); },
   };
 
   return api;

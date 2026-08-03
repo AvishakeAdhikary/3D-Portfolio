@@ -197,12 +197,16 @@ export function createSky(engine) {
     update(dt, cameraPos) {
       if (state.mode === 'cycle') {
         state.t = (state.t + dt / state.cycleSeconds) % 1;
-        apply();
       } else if (state.mode === 'local') {
         // The wall clock only needs re-reading about once a second.
         localAccum += dt;
-        if (localAccum > 1) { localAccum = 0; state.t = localT(); apply(); }
+        if (localAccum > 1) { localAccum = 0; state.t = localT(); }
       }
+      // Always reapply, even in 'fixed' mode: this repaints fog/exposure/light
+      // intensities back to their time-of-day baseline every frame, which is
+      // what lets weather.js safely layer a multiplier on top of them each
+      // frame without the two systems' effects compounding over time.
+      apply();
       dome.position.copy(cameraPos);
     },
   };

@@ -5,6 +5,7 @@
  */
 
 import { createLoader, prefetch } from './ui/loading.js';
+import { initOrientationGate } from './ui/orientation.js';
 
 const VENDOR = {
   three: { url: './vendor/three/three.module.min.js', bytes: 687458 },
@@ -18,6 +19,7 @@ function hasWebGL2() {
   } catch { return false; }
 }
 
+initOrientationGate();
 const loader = createLoader();
 
 (async function boot() {

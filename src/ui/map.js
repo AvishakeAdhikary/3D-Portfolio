@@ -3,12 +3,14 @@ import { CELL, BLOCK, GRID, HALF, WORLD_EDGE, cellCenter, districts } from '../d
 const $ = (id) => document.getElementById(id);
 const ROAD_LINES = Array.from({ length: GRID + 1 }, (_, k) => (k - GRID / 2) * CELL);
 
-/** Full-screen city map with click-to-fast-travel. */
-export function createMap(onTravel, onClose) {
+/** Full-screen city map: click a district to select it, then teleport or set a waypoint. */
+export function createMap(hooks, onClose) {
   const root = $('map');
   const canvas = $('map-canvas');
   const ctx = canvas.getContext('2d');
   const legend = $('map-legend');
+  const selBar = $('map-selection');
+  const selName = $('map-sel-name');
   const S = canvas.width;
   const PAD = 22;
   const scale = (S - PAD * 2) / (WORLD_EDGE * 2);
@@ -23,6 +25,7 @@ export function createMap(onTravel, onClose) {
   let player = { x: 0, z: 0 };
   let pickups = [];
   let hover = -1;
+  let selected = -1;
 
   function draw() {
     ctx.fillStyle = '#08131c';
@@ -75,11 +78,19 @@ export function createMap(onTravel, onClose) {
     // districts
     districts.forEach((d, i) => {
       const x = toX(d.marker[0]), z = toZ(d.marker[1]);
-      const rad = hover === i ? 14 : 10;
+      const active = hover === i || selected === i;
+      const rad = active ? 14 : 10;
       ctx.beginPath();
       ctx.arc(x, z, rad + 6, 0, Math.PI * 2);
       ctx.fillStyle = `${d.color}22`;
       ctx.fill();
+      if (selected === i) {
+        ctx.beginPath();
+        ctx.arc(x, z, rad + 9, 0, Math.PI * 2);
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
       ctx.beginPath();
       ctx.arc(x, z, rad, 0, Math.PI * 2);
       ctx.fillStyle = d.color;
@@ -90,7 +101,7 @@ export function createMap(onTravel, onClose) {
 
       ctx.font = '600 15px ui-sans-serif, "Segoe UI", sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillStyle = hover === i ? '#ffffff' : 'rgba(226,235,245,.78)';
+      ctx.fillStyle = active ? '#ffffff' : 'rgba(226,235,245,.78)';
       ctx.fillText(d.short, x, z - rad - 9);
     });
 
@@ -120,13 +131,32 @@ export function createMap(onTravel, onClose) {
     return best;
   }
 
+  function select(i) {
+    selected = i;
+    if (i >= 0) {
+      selName.textContent = districts[i].name;
+      selBar.hidden = false;
+    } else {
+      selBar.hidden = true;
+    }
+    draw();
+  }
+
   canvas.addEventListener('mousemove', (ev) => {
     const h = pick(ev);
     if (h !== hover) { hover = h; canvas.style.cursor = h >= 0 ? 'pointer' : 'crosshair'; draw(); }
   });
   canvas.addEventListener('click', (ev) => {
     const h = pick(ev);
-    if (h >= 0) onTravel(districts[h]);
+    if (h >= 0) select(h);
+  });
+
+  selBar.addEventListener('click', (e) => {
+    const act = e.target.closest('[data-map-act]')?.dataset.mapAct;
+    if (!act || selected < 0) return;
+    const d = districts[selected];
+    if (act === 'teleport') hooks.onTeleport(d);
+    else if (act === 'waypoint') hooks.onWaypoint(d);
   });
 
   root.addEventListener('click', (e) => {
@@ -141,6 +171,7 @@ export function createMap(onTravel, onClose) {
       open = true;
       root.hidden = false;
       hover = -1;
+      select(-1);
       draw();
     },
     hide() { open = false; root.hidden = true; },

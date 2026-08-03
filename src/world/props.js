@@ -61,17 +61,20 @@ export function createProps(engine, physics, textures, quality) {
 
     // Densities are kg/m³ and picked so the resulting masses feel right:
     // crate ≈ 23 kg, barrel ≈ 21 kg, cone ≈ 4 kg, dumpster ≈ 135 kg, ball ≈ 0.25 kg.
+    // CCD on every prop: a car at 120 km/h can punt a 4 kg cone or crate fast
+    // enough to tunnel straight through a wall or the ground in a single
+    // physics step without it.
     let body;
     if (kind === 'crate') {
-      body = physics.dynamicBox(dummy, 0.625, 0.625, 0.625, { sync: false, density: 12, friction: 0.82, restitution: 0.06, data: { kind: 'prop' } });
+      body = physics.dynamicBox(dummy, 0.625, 0.625, 0.625, { sync: false, density: 12, friction: 0.82, restitution: 0.06, ccd: true, data: { kind: 'prop' } });
     } else if (kind === 'barrel') {
-      body = physics.dynamicCylinder(dummy, 0.575, 0.44, { sync: false, density: 30, friction: 0.55, restitution: 0.2, data: { kind: 'prop' } });
+      body = physics.dynamicCylinder(dummy, 0.575, 0.44, { sync: false, density: 30, friction: 0.55, restitution: 0.2, ccd: true, data: { kind: 'prop' } });
     } else if (kind === 'cone') {
-      body = physics.dynamicCylinder(dummy, 0.475, 0.34, { sync: false, density: 12, friction: 0.7, restitution: 0.18, angularDamping: 0.9, data: { kind: 'prop' } });
+      body = physics.dynamicCylinder(dummy, 0.475, 0.34, { sync: false, density: 12, friction: 0.7, restitution: 0.18, angularDamping: 0.9, ccd: true, data: { kind: 'prop' } });
     } else if (kind === 'dump') {
-      body = physics.dynamicBox(dummy, 1.25, 0.7, 0.65, { sync: false, density: 30, friction: 0.95, restitution: 0.02, data: { kind: 'prop' } });
+      body = physics.dynamicBox(dummy, 1.25, 0.7, 0.65, { sync: false, density: 30, friction: 0.95, restitution: 0.02, ccd: true, data: { kind: 'prop' } });
     } else {
-      body = physics.dynamicBall(dummy, 0.62, { sync: false, density: 0.25, data: { kind: 'prop' } });
+      body = physics.dynamicBall(dummy, 0.62, { sync: false, density: 0.25, ccd: true, data: { kind: 'prop' } });
     }
 
     k.bodies.push(body);
@@ -114,15 +117,22 @@ export function createProps(engine, physics, textures, quality) {
   for (let i = 0; i < 10; i++) spawn('cone', ptsC[0] - 12 + i * 2.6, 0.6, ptsC[1] + 27);
   for (let i = 0; i < 6; i++) spawn('barrel', ptsC[0] - 10 + i * 4, 0.8, ptsC[1] + 30);
 
-  // Alley clutter behind a scattering of blocks
+  // Alley clutter behind a scattering of blocks — kept on the sidewalk ring
+  // (between the building footprint at up to ~±20.5 and the carriageway at
+  // ±23), never inside either. A free ±18 offset from the block centre used
+  // to land plenty of crates and barrels inside the buildings themselves.
   for (let i = 0; i < Math.round(14 * q); i++) {
-    const gx = (Math.floor(r() * 7) - 3) * 62 + range(r, -18, 18);
-    const gz = (Math.floor(r() * 7) - 3) * 62 + range(r, -18, 18);
-    if (Math.hypot(gx, gz) < 34) continue;
+    const gx0 = (Math.floor(r() * 7) - 3) * 62, gz0 = (Math.floor(r() * 7) - 3) * 62;
+    if (Math.hypot(gx0, gz0) < 34) continue;
+    const along = range(r, -18, 18);
+    const out = range(r, 21.6, 22.6);
+    const edge = Math.floor(r() * 4);
+    const gx = gx0 + (edge === 0 ? along : edge === 1 ? -along : edge === 2 ? out : -out);
+    const gz = gz0 + (edge === 0 ? out : edge === 1 ? -out : edge === 2 ? along : -along);
     spawn(r() > 0.55 ? 'crate' : 'barrel', gx, 1.0, gz, r() * 3);
   }
   for (let i = 0; i < Math.round(6 * q); i++) {
-    spawn('dump', (Math.floor(r() * 5) - 2) * 62 + 24, 0.9, (Math.floor(r() * 5) - 2) * 62 + range(r, -14, 14), r() * 3);
+    spawn('dump', (Math.floor(r() * 5) - 2) * 62 + 21, 0.9, (Math.floor(r() * 5) - 2) * 62 + range(r, -14, 14), r() * 3);
   }
 
   /* ── per-frame sync ───────────────────────────────────────────────────── */
