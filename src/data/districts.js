@@ -5,8 +5,8 @@
  */
 
 import {
-  profile, experience, education, certificates, projects,
-  publications, skills, languages, CONTACT_VISIBILITY,
+  profile, experience, education, certificates, certificateTotal, projects,
+  publications, skills, languages, CONTACT_VISIBILITY, esc,
 } from './profile.js';
 
 export const CELL = 62;          // block pitch (46 block + 16 road)
@@ -21,6 +21,8 @@ export const WORLD_EDGE = HALF + RING;             // 235
 export const cellCenter = (i, j) => [(i - (GRID - 1) / 2) * CELL, (j - (GRID - 1) / 2) * CELL];
 
 const byId = (list, id) => list.find((e) => e.id === id);
+const now = experience.find((e) => e.current);
+const years = [Math.min(...education.map((d) => Number(String(d.start).slice(0, 4)))), Math.max(...education.map((d) => Number(String(d.end).slice(0, 4))))];
 const ul = (items) => `<ul>${items.map((t) => `<li>${t}</li>`).join('')}</ul>`;
 const tagList = (t) => t.map((x) => `<span class="tag">${x}</span>`).join('');
 
@@ -39,10 +41,10 @@ function jobDossier(id) {
   const e = byId(experience, id);
   return {
     kind: 'Employment',
-    title: e.company,
-    sub: e.role,
-    date: e.period + (e.place ? ` · ${e.place}` : ''),
-    tags: e.tags,
+    title: esc(e.company),
+    sub: esc(e.role),
+    date: esc(e.period + (e.place ? ` · ${e.place}` : '')),
+    tags: e.tags.map(esc),
     body: `<h3>On the job</h3>${ul(e.bullets)}`,
   };
 }
@@ -66,29 +68,26 @@ export const districts = [
     // world space, assuming an identity frame — landed 18 m from the obelisk
     // they wrap. Facing +Z fixes both at once.
     facing: [0, 1],
-    signage: 'AVISHAKE ADHIKARY',
-    subsign: 'MACHINE LEARNING ENGINEER',
+    signage: profile.name.toUpperCase(),
+    subsign: profile.role.toUpperCase(),
     markerOffset: [0, 15],
     dossier: () => ({
       kind: 'Overview',
-      title: profile.name,
-      sub: profile.role,
-      date: `${profile.location} · born ${profile.dob}`,
-      tags: ['Medical AI', 'LLM fine-tuning', 'Distributed training', 'Full-stack'],
+      title: esc(profile.name),
+      sub: esc(profile.role),
+      date: esc([profile.location, profile.dob && `born ${profile.dob}`].filter(Boolean).join(' · ')),
+      tags: profile.focus.map(esc),
       body: `
         <div class="stat-grid">
-          <div class="stat-cell"><b>5</b><span>Roles held</span></div>
-          <div class="stat-cell"><b>7</b><span>Projects shipped</span></div>
-          <div class="stat-cell"><b>4</b><span>Publications</span></div>
-          <div class="stat-cell"><b>5</b><span>Certificates</span></div>
+          <div class="stat-cell"><b>${experience.length}</b><span>Roles held</span></div>
+          <div class="stat-cell"><b>${projects.length}</b><span>Featured projects</span></div>
+          <div class="stat-cell"><b>${publications.length}</b><span>Publications</span></div>
+          <div class="stat-cell"><b>${certificateTotal}</b><span>Certificates</span></div>
         </div>
-        <h3>Where he works now</h3>
-        <p>Machine Learning Engineer at <b>Minion Technologies</b> since June 2025, fine-tuning
-        medical LLMs and running distributed training on multi-GPU HPC infrastructure. Also an
-        industry trainer — he taught computer science to BBA students at Bharatiya Vidya Bhavan
-        earlier in 2025.</p>
+        ${now ? `<h3>Where he works now</h3>
+        <p>${esc(now.role)} at <b>${esc(now.company)}</b> since ${esc(now.period.split(' – ')[0])}.</p>` : ''}
         <h3>Languages</h3>
-        ${ul(languages.map((l) => `<b>${l.name}</b>${l.level < 0.5 ? ' — working knowledge' : ''}`))}
+        ${ul(languages.map((l) => `<b>${esc(l.name)}</b>${l.level ? ` — ${esc(l.level)}` : ''}`))}
         <h3>Reach him</h3>
         <p>${[
           CONTACT_VISIBILITY.email && `<a href="mailto:${profile.email}">${profile.email}</a>`,
@@ -110,7 +109,7 @@ export const districts = [
     landmark: 'tower',
     height: 84,
     signage: 'MINION',
-    subsign: 'MEDICAL AI · CURRENT ROLE',
+    subsign: byId(experience, 'minion').current ? 'MEDICAL AI · CURRENT ROLE' : 'MEDICAL AI',
     dossier: () => jobDossier('minion'),
   },
   {
@@ -123,7 +122,7 @@ export const districts = [
     landmark: 'school',
     height: 22,
     signage: 'BHAVAN',
-    subsign: 'FACULTY · 39 STUDENTS',
+    subsign: 'TEACHING',
     dossier: () => jobDossier('bhavan'),
   },
   {
@@ -136,23 +135,22 @@ export const districts = [
     landmark: 'campus',
     height: 30,
     signage: 'AMITY',
-    subsign: 'MCA 8.28 · BCA 8.21',
+    subsign: education.filter((d) => d.cgpa).map((d) => `${d.short} ${d.cgpa}`).join(' · ').toUpperCase(),
     dossier: () => ({
       kind: 'Education',
-      title: 'Amity University',
-      sub: 'Kolkata, India',
-      date: '2018 – 2023',
-      tags: ['MCA', 'BCA', 'Class Representative', 'Event Manager', 'IT Club Admin'],
+      title: esc(education[0]?.school ?? ''),
+      sub: esc(education[0]?.place ?? ''),
+      date: `${years[0]} – ${years[1]}`,
+      tags: [...new Set(education.flatMap((d) => [d.short, ...d.roles]))].map(esc),
       body: `
         <div class="stat-grid">
-          <div class="stat-cell"><b>8.28</b><span>MCA CGPA</span></div>
-          <div class="stat-cell"><b>8.21</b><span>BCA CGPA</span></div>
-          <div class="stat-cell"><b>5 yrs</b><span>On campus</span></div>
+          ${education.filter((d) => d.cgpa).map((d) => `<div class="stat-cell"><b>${esc(d.cgpa)}</b><span>${esc(d.short)} CGPA</span></div>`).join('')}
+          <div class="stat-cell"><b>${years[1] - years[0]} yrs</b><span>On campus</span></div>
         </div>
         ${education.map((d) => `
-          <h3>${d.degree}</h3>
-          <p><b>${d.school}</b> · ${d.period} · ${d.place}<br />
-          CGPA <b>${d.cgpa}</b> — roles: ${d.roles.join(', ')}.</p>`).join('')}`,
+          <h3>${esc(d.degree)}</h3>
+          <p><b>${esc(d.school)}</b> · ${esc(d.period)}${d.place ? ` · ${esc(d.place)}` : ''}<br />
+          ${d.cgpa ? `CGPA <b>${esc(d.cgpa)}</b>` : ''}${d.roles.length ? ` — roles: ${esc(d.roles.join(', '))}.` : ''}</p>`).join('')}`,
     }),
   },
   {
@@ -172,12 +170,12 @@ export const districts = [
       return {
         kind: 'Employment · two stints',
         title: 'Travarsa',
-        sub: 'Web Developer Intern → earlier: Web Designer & Digital Marketing Analyst',
-        date: '2020 and 2022 · Kolkata, India',
-        tags: [...new Set([...a.tags, ...b.tags])],
+        sub: esc(`${a.role} → earlier: ${b.role}`),
+        date: esc(`${String(b.start).slice(0, 4)} and ${String(a.start).slice(0, 4)}${a.place ? ` · ${a.place}` : ''}`),
+        tags: [...new Set([...a.tags, ...b.tags])].map(esc),
         body: `
-          <h3>${a.role} — ${a.period}</h3>${ul(a.bullets)}
-          <h3>${b.role} — ${b.period}</h3>${ul(b.bullets)}`,
+          <h3>${esc(a.role)} — ${esc(a.period)}</h3>${ul(a.bullets)}
+          <h3>${esc(b.role)} — ${esc(b.period)}</h3>${ul(b.bullets)}`,
       };
     },
   },
@@ -195,15 +193,15 @@ export const districts = [
     dossier: () => ({
       kind: 'Certificates & skills',
       title: 'Skill Foundry',
-      sub: 'Five certificates, six skill families',
-      date: 'AWS · Microsoft · Google Cloud',
-      tags: ['AWS', 'Azure', 'Google Cloud', 'PyTorch', 'TensorFlow'],
+      sub: `${certificateTotal} certificates, ${skills.length} skill families`,
+      date: esc([...new Set(certificates.map((c) => c.issuer.split(' · ')[0]))].slice(0, 4).join(' · ')),
+      tags: skills.slice(0, 5).map((s) => esc(s.key)),
       body: `
-        <h3>Top certificates</h3>
-        ${ul(certificates.map((c) => `<b>${c.name}</b> <span style="color:#8c9bb0">— ${c.issuer}</span>`))}
-        <h3>Core skills</h3>
+        <h3>Highlighted certificates</h3>
+        ${ul(certificates.map((c) => `<b>${esc(c.name)}</b> <span style="color:#8c9bb0">— ${esc(c.issuer)}</span>`))}
+        <h3>Skills</h3>
         ${skills.map((s) => `
-          <p><b style="color:${s.color}">${s.key}</b><br />${s.items.join(' · ')}</p>`).join('')}
+          <p><b style="color:${s.color}">${esc(s.key)}</b><br />${esc(s.items.join(' · '))}</p>`).join('')}
         <p style="color:#8c9bb0;font-size:13px">Hold <kbd>Tab</kbd> anywhere in the city for the skill wheel.</p>`,
     }),
   },
@@ -217,16 +215,16 @@ export const districts = [
     landmark: 'library',
     height: 24,
     signage: 'PRESS',
-    subsign: '4 PUBLISHED WORKS',
+    subsign: `${publications.length} PUBLISHED WORKS`,
     dossier: () => ({
       kind: 'Publications',
       title: 'Publication House',
-      sub: 'Four peer-reviewed works',
-      date: 'Routledge · Springer ×2 · Apple Academic Press',
-      tags: ['Machine Learning', 'Blockchain', 'IoE', 'Deep Learning', 'IoT'],
+      sub: `${publications.length} published works`,
+      date: esc([...new Set(publications.map((p) => p.publisher).filter(Boolean))].join(' · ')),
+      tags: [],
       body: `
         <h3>Published</h3>
-        ${ul(publications.map((p) => `<b>${p.title}</b><br /><span style="color:#8c9bb0">${p.publisher}${p.date ? ` · ${p.date}` : ''}</span>`))}`,
+        ${ul(publications.map((p) => `<b>${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.title)}</a>` : esc(p.title)}</b><br /><span style="color:#8c9bb0">${esc(p.publisher)}${p.date ? ` · ${esc(p.date)}` : ''}</span>`))}`,
     }),
   },
   {
@@ -252,15 +250,15 @@ export const districts = [
     landmark: 'yard',
     height: 14,
     signage: 'YARD',
-    subsign: '7 SHIPPED PROJECTS',
+    subsign: `${projects.length} FEATURED PROJECTS`,
     dossier: () => ({
       kind: 'Projects',
       title: 'Project Yard',
-      sub: 'Seven builds, from GPT-from-scratch to native Android',
-      date: '2020 – present',
-      tags: [...new Set(projects.flatMap((p) => p.tags))].slice(0, 10),
+      sub: `${projects.length} featured projects`,
+      date: '',
+      tags: [...new Set(projects.flatMap((p) => p.tags))].slice(0, 10).map(esc),
       body: projects.map((p) => `
-        <h3>${p.name} <span style="color:#8c9bb0;letter-spacing:.06em;text-transform:none">— ${p.period}</span></h3>
+        <h3>${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.name)}</a>` : esc(p.name)}${p.period ? ` <span style="color:#8c9bb0;letter-spacing:.06em;text-transform:none">— ${esc(p.period)}</span>` : ''}</h3>
         ${ul(p.bullets)}`).join(''),
     }),
   },
@@ -295,28 +293,30 @@ export const districtById = Object.fromEntries(districts.map((d) => [d.id, d]));
 /* ── Collectibles ───────────────────────────────────────────────────────── */
 
 const CERT_SPOTS = [[124, 12], [136, -12], [108, -14], [-52, -62], [62, 176]];
-const PUB_SPOTS  = [[-124, 112], [-108, 136], [-140, 136], [-14, -180]];
+const PUB_SPOTS  = [[-124, 112], [-108, 136], [-140, 136], [-14, -180], [-140, 112], [-108, 112]];
 const PROJ_SPOTS = [[112, 112], [136, 112], [112, 136], [136, 136], [124, 150], [-176, -52], [52, 52]];
 
+// One collectible per spot: the lists come from the knowledge base and can be longer than the
+// spots this map has room for (dossiers still list everything).
 export const pickups = [
-  ...certificates.map((c, i) => ({
+  ...certificates.slice(0, CERT_SPOTS.length).map((c, i) => ({
     id: `cert-${i}`, kind: 'cert', color: '#ffd166', icon: '★',
     title: c.name, sub: c.issuer, pos: CERT_SPOTS[i],
   })),
-  ...publications.map((p, i) => ({
+  ...publications.slice(0, PUB_SPOTS.length).map((p, i) => ({
     id: `pub-${i}`, kind: 'pub', color: '#7ad4b8', icon: '▤',
     title: p.title, sub: p.publisher, pos: PUB_SPOTS[i],
   })),
-  ...projects.map((p, i) => ({
+  ...projects.slice(0, PROJ_SPOTS.length).map((p, i) => ({
     id: `proj-${i}`, kind: 'proj', color: '#ff8a5c', icon: '▣',
     title: p.name, sub: p.period, pos: PROJ_SPOTS[i],
   })),
 ];
 
 export const PICKUP_TOTALS = {
-  cert: certificates.length,
-  pub: publications.length,
-  proj: projects.length,
+  cert: pickups.filter((p) => p.kind === 'cert').length,
+  pub: pickups.filter((p) => p.kind === 'pub').length,
+  proj: pickups.filter((p) => p.kind === 'proj').length,
 };
 
 /** Player spawn — south side of the plaza, looking north at the statue. */

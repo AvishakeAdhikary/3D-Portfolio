@@ -1,0 +1,136 @@
+# Dependency maintenance, started by hand or by the owner's fleet button.
+# Canonical copy: design-language/templates/workflows/maintenance.yml (copy as-is;
+# per-repo settings live in .github/update-policy.json).
+#
+#   mode=deps     update within the policy, run every gate:
+#                   green -> commit to the default branch, then dispatch the deploy workflow
+#                   red   -> open a pull request with the log; nothing deploys
+#   mode=rebuild  dispatch the deploy workflow only
+#   mode=funding  sync .github/FUNDING.yml from design-language; commit if it changed (no deploy)
+#
+# Every deps run also syncs .github/FUNDING.yml (conventions/funding.md in design-language).
+#
+# Only the owner (immutable id) or the owner's own pkb-dispatch App may run it.
+# A push made with GITHUB_TOKEN does not trigger `push` workflows, so the deploy
+# is started explicitly with workflow_dispatch.
+name: Maintenance
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: deps, rebuild or funding
+        type: choice
+        options: [deps, rebuild, funding]
+        default: deps
+
+permissions:
+  contents: read
+
+concurrency:
+  group: maintenance
+  cancel-in-progress: false
+
+jobs:
+  maintain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - name: Owner only
+        env:
+          TRIGGERING: ${{ github.triggering_actor }}
+          ACTOR: ${{ github.actor }}
+          ACTOR_ID: ${{ github.actor_id }}
+        run: |
+          if [ "$TRIGGERING" = "AvishakeAdhikary" ] && [ "$ACTOR" = "AvishakeAdhikary" ] && [ "$ACTOR_ID" = "32614982" ]; then exit 0; fi
+          if [ "$TRIGGERING" = "pkb-dispatch[bot]" ] && [ "$ACTOR" = "pkb-dispatch[bot]" ]; then exit 0; fi
+          echo "::error::maintenance may only be run by the owner"; exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Read policy
+        id: policy
+        run: |
+          node -e '
+            const p = require("./.github/update-policy.json");
+            const out = require("fs").appendFileSync;
+            out(process.env.GITHUB_OUTPUT, `node=${p.node ?? 24}\ndeploy=${p.deploy_workflow}\n`);
+          '
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.policy.outputs.node }}
+
+      - name: Sync funding links
+        id: funding
+        if: inputs.mode == 'deps' || inputs.mode == 'funding'
+        run: |
+          mkdir -p .github
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/AvishakeAdhikary/design-language/main/templates/github/FUNDING.yml -o "$RUNNER_TEMP/FUNDING.yml"
+          grep -q "^github:" "$RUNNER_TEMP/FUNDING.yml"
+          cp "$RUNNER_TEMP/FUNDING.yml" .github/FUNDING.yml
+          if [ -n "$(git status --porcelain -- .github/FUNDING.yml)" ]; then echo "changed=true" >> "$GITHUB_OUTPUT"; else echo "changed=false" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Ship funding links
+        if: inputs.mode == 'funding' && steps.funding.outputs.changed == 'true'
+        env:
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .github/FUNDING.yml
+          git commit -m "chore: sync funding links from design-language"
+          git pull -q --rebase origin "$BRANCH"
+          git push origin "HEAD:$BRANCH"
+
+      - name: Update and run gates
+        id: maint
+        if: inputs.mode == 'deps'
+        continue-on-error: true
+        env:
+          MAINTENANCE_LOG: ${{ runner.temp }}/maintenance.log
+        run: node scripts/maintenance.mjs
+
+      - name: Ship green update
+        if: inputs.mode == 'deps' && steps.maint.outputs.green == 'true' && steps.maint.outputs.changed == 'true'
+        env:
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "chore(deps): maintenance update"
+          git pull -q --rebase origin "$BRANCH"
+          git push origin "HEAD:$BRANCH"
+
+      - name: Open pull request for red update
+        if: inputs.mode == 'deps' && steps.maint.outputs.green != 'true' && steps.maint.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          branch="maintenance/${{ github.run_id }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add -A
+          git commit -m "chore(deps): maintenance update (gates failed)"
+          git push origin "$branch"
+          { echo "Gates failed on this dependency update. Nothing was deployed."; echo; echo '```'; tail -c 60000 "$RUNNER_TEMP/maintenance.log"; echo '```'; } > body.md
+          gh pr create --base "$BASE" --head "$branch" --title "Maintenance update needs attention" --body-file body.md
+
+      - name: Fail when gates are red
+        if: inputs.mode == 'deps' && steps.maint.outputs.green != 'true'
+        run: exit 1
+
+      - name: Deploy
+        if: inputs.mode == 'rebuild' || steps.maint.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW: ${{ steps.policy.outputs.deploy }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: gh workflow run "$WORKFLOW" --ref "$BRANCH"

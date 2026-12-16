@@ -1,0 +1,12 @@
+{
+  "name": "3d-portfolio-tests",
+  "private": true,
+  "type": "module",
+  "description": "Browser tests for the site. The site itself has no dependencies; only this folder does.",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0"
+  }
+}

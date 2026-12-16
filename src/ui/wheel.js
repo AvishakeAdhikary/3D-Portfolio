@@ -1,4 +1,4 @@
-import { skills } from '../data/profile.js';
+import { esc, skills } from '../data/profile.js';
 
 const $ = (id) => document.getElementById(id);
 const NS = 'http://www.w3.org/2000/svg';
@@ -54,7 +54,7 @@ export function createSkillWheel(audio) {
     const s = skills[i];
     catEl.textContent = s.key;
     catEl.style.color = s.color;
-    listEl.innerHTML = s.items.map((x) => `<span class="tag">${x}</span>`).join('');
+    listEl.innerHTML = s.items.map((x) => `<span class="tag">${esc(x)}</span>`).join('');
   }
 
   function aimTo(x, y) {

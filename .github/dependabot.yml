@@ -1,0 +1,15 @@
+version: 2
+updates:
+  # Vendored three.js and Rapier are updated by the Maintenance workflow
+  # (.github/update-policy.json), not here.
+  - package-ecosystem: npm
+    directory: /tests
+    schedule:
+      interval: monthly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

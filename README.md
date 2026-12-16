@@ -1,3 +1,5 @@
+<p align="center"><img src=".github/banner.svg" alt="3D-Portfolio: An interactive, open-world career sandbox: walk or drive between districts built from a real CV." width="100%"></p>
+
 # Avishake Adhikary — 3D Career Sandbox
 
 An interactive, open-world portfolio. Nine city districts, nine entries from a real CV, plus
@@ -18,7 +20,8 @@ The page uses ES modules and an import map, so it must be served over HTTP (open
 `index.html` from the filesystem will not work).
 
 ```bash
-npx serve .          # or: python -m http.server 8000
+node scripts/knowledge.mjs   # facts from the knowledge export → src/data/knowledge.js (needed once)
+npx serve .                  # or: python -m http.server 8000
 ```
 
 ## Deploy
@@ -48,7 +51,7 @@ to match whatever you choose.
 | `F` | Get in / out of the car |
 | `G` | **Call the car** — it drives itself to you |
 | `R` | Flip the car back over |
-| `Tab` (hold) | Skill wheel — sweep the mouse across the six families |
+| `Tab` (hold) | Skill wheel — sweep the mouse across the skill families |
 | `M` | City map (click a marker to fast-travel) |
 | `P` | Phone — contact details, one click to copy, keyboard-navigable |
 | `C` | Photo mode (free-fly; `Shift` boost, `Space`/`Q` up and down) |

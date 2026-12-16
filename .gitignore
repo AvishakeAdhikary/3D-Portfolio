@@ -1,10 +1,13 @@
 # This project has no build step and no dependencies to install — the two
 # libraries it uses are vendored under vendor/ on purpose, so the repository is
-# the deployable site. Nothing here should ever appear:
+# the deployable site. Only tests/ has dependencies (Playwright); its lockfile is
+# committed. Nothing else here should ever appear:
 node_modules/
 dist/
 build/
-package-lock.json
+/package-lock.json
+tests/test-results/
+tests/playwright-report/
 
 # editor / OS noise
 .DS_Store
@@ -14,3 +17,29 @@ desktop.ini
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# approved public knowledge, fetched for each deploy (node scripts/knowledge.mjs); never committed
+/.knowledge/
+/src/data/knowledge.js
+
+# shared-ignores:start
+# Shared ignores, the same in every repository. Canonical copy:
+# design-language/templates/gitignore.base (synced between these markers; never edit a copy).
+# The repository's own rules (build output, fetched knowledge) stay outside the markers.
+node_modules/
+.cache/
+coverage/
+test-results/
+playwright-report/
+blob-report/
+.playwright-mcp/
+*.log
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+.dev.vars
+.wrangler/
+.DS_Store
+Thumbs.db
+# shared-ignores:end

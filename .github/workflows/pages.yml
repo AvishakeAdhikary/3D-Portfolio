@@ -1,5 +1,15 @@
-# Publishes the repository to GitHub Pages exactly as it is: the site has no
-# build step, so the "build" job is just an upload.
+# Tests the site, then publishes it to GitHub Pages. The site has no build step:
+# the deploy uploads the site files exactly as they are in the repository.
+#
+#   test     module syntax + vendor integrity, then Playwright on a low-spec
+#            profile (CPU 4x slower, software WebGL): boot, play, zero console
+#            noise, one WebGL context, heap/DOM budgets; npm audit for tests/
+#   deploy   only when every test is green, with the exact knowledge file the tests used
+#
+# Facts come from the knowledge base's approved public export: scripts/knowledge.mjs
+# fetches it (sha256-checked) into src/data/knowledge.js, which is never committed. If the
+# export cannot be fetched or verified the run fails and the last deploy stays live. The
+# knowledge base's publish run dispatches this workflow when a file this site reads changes.
 name: Deploy to GitHub Pages
 
 on:
@@ -9,8 +19,6 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 # Let a running deploy finish; queue at most one more.
 concurrency:
@@ -18,21 +26,58 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: tests/package-lock.json
+      - name: Fetch approved public knowledge
+        run: node scripts/knowledge.mjs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: knowledge
+          path: src/data/knowledge.js
+          retention-days: 3
+      - run: node scripts/check-syntax.mjs
+      - run: npm --prefix tests ci
+      - run: npm --prefix tests audit --audit-level=low
+      - run: npm --prefix tests exec -- playwright install --with-deps chromium
+      - run: npm --prefix tests test
+
   deploy:
+    needs: test
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/configure-pages@v5
+      - uses: actions/download-artifact@v8
+        with:
+          name: knowledge
+          path: src/data
+
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - name: Stage site files
+        run: |
+          mkdir _site
+          cp -r index.html og.png .nojekyll LICENSE src styles vendor _site/
 
       - name: Upload site
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
-          path: .
+          path: _site
 
       - name: Deploy
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

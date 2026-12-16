@@ -1,0 +1,37 @@
+{
+  "node": 24,
+  "deploy_workflow": "pages.yml",
+  "npm_dirs": [
+    "tests"
+  ],
+  "vendored": [
+    {
+      "package": "three",
+      "files": [
+        {
+          "from": "build/three.module.js",
+          "to": "vendor/three/three.module.min.js",
+          "bundle": true
+        }
+      ]
+    },
+    {
+      "package": "@dimforge/rapier3d-compat",
+      "range": "~0.19.0",
+      "reason": "0.20 adds 0.25 MB and 0.21 adds 0.86 MB of gzipped download over 0.19 for no feature this site uses; revisit when the low-spec load budget allows",
+      "files": [
+        {
+          "from": "rapier.mjs",
+          "to": "vendor/rapier/rapier.es.js"
+        }
+      ]
+    }
+  ],
+  "vendor_manifest": "vendor/manifest.js",
+  "gates": [
+    "node scripts/check-syntax.mjs",
+    "npm --prefix tests ci",
+    "npm --prefix tests exec -- playwright install --with-deps chromium",
+    "npm --prefix tests test"
+  ]
+}
